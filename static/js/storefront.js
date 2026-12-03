@@ -302,6 +302,15 @@ async function showHome() {
   let compareIds = [];
   let heroIndex = 0;
   const categories = ["All laptops", ...new Set(products.map((product) => product.category).filter(Boolean))];
+  const categoryHints = {
+    "Everyday": "Easy picks for daily life",
+    "Creator": "For design, editing and ideas",
+    "2-in-1": "Touch, sketch and switch it up",
+    "Performance": "Power for bigger workloads",
+    "Gaming": "For play and graphics",
+  };
+  const categorySymbols = { "Everyday": "✦", "Creator": "◈", "2-in-1": "↻", "Performance": "↗", "Gaming": "✳" };
+  const quickCategories = categories.slice(1, 5);
 
   const render = () => {
     const query = search.trim().toLowerCase();
@@ -332,6 +341,14 @@ async function showHome() {
           </div>
           <div class="hero-visual"><img class="hero-image" data-hero-image alt="Laptop ${heroIndex + 1} from the Synkline collection" /><span class="hero-caption" data-hero-caption>Laptop ${heroIndex + 1} / ${SHOWCASE_IMAGE_COUNT}</span></div>
         </section>
+        ${quickCategories.length ? `<section class="wrap quick-choice" aria-labelledby="quick-choice-title">
+          <div class="quick-choice-heading"><p class="eyebrow">Start with what fits</p><h2 id="quick-choice-title">What kind of laptop are you looking for?</h2><p>Choose a category to narrow the lineup. You can compare the details before you decide.</p></div>
+          <div class="quick-choice-grid">${quickCategories.map((name, index) => `<button class="quick-choice-card" type="button" data-quick-category="${escapeHtml(name)}" aria-label="Browse ${escapeHtml(name)} laptops">
+            <span class="quick-choice-top"><span class="quick-choice-symbol" aria-hidden="true">${categorySymbols[name] || "✦"}</span><span class="quick-choice-number">0${index + 1}</span></span>
+            <span class="quick-choice-name">${escapeHtml(name)}</span><span class="quick-choice-hint">${escapeHtml(categoryHints[name] || "Explore laptops in this category")}</span>
+            <span class="quick-choice-link">Explore picks <span aria-hidden="true">→</span></span>
+          </button>`).join("")}</div>
+        </section>` : ""}
         <section class="wrap section" id="catalog">
           <div class="section-heading"><div><p class="eyebrow">The lineup</p><h2 class="section-title">Meet your next laptop.</h2><p class="section-copy">Every pick has clear specifications, honest availability, and room to compare before you decide.</p></div><span class="guest-note">Guest checkout · No account needed</span></div>
           <div class="filterbar"><div class="category-list">${categories.map((name) => categoryChip(name, category === name)).join("")}</div><div class="filter-actions"><input class="field search-field" type="search" placeholder="Search laptops" aria-label="Search laptops" data-search value="${escapeHtml(search)}" /><select class="select-field filter-select" aria-label="Sort laptops" data-sort><option value="featured" ${sort === "featured" ? "selected" : ""}>Featured first</option><option value="price-low" ${sort === "price-low" ? "selected" : ""}>Price: low to high</option><option value="price-high" ${sort === "price-high" ? "selected" : ""}>Price: high to low</option><option value="name" ${sort === "name" ? "selected" : ""}>Name A–Z</option></select></div></div>
@@ -346,6 +363,12 @@ async function showHome() {
     document.querySelectorAll("[data-category]").forEach((button) => button.addEventListener("click", () => {
       category = button.dataset.category;
       render();
+    }));
+    document.querySelectorAll("[data-quick-category]").forEach((button) => button.addEventListener("click", () => {
+      category = button.dataset.quickCategory;
+      search = "";
+      render();
+      window.requestAnimationFrame(() => document.querySelector("#catalog")?.scrollIntoView({ behavior: "smooth", block: "start" }));
     }));
     document.querySelector("[data-search]")?.addEventListener("input", (event) => {
       const input = event.currentTarget;
