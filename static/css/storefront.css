@@ -225,6 +225,15 @@ img { display: block; max-width: 100%; }
 .form-grid { display: grid; grid-template-columns: repeat(2,1fr); gap: 13px; margin-top: 18px; }
 .form-label { display: grid; gap: 6px; color: #506880; font-size: 10px; font-weight: 700; }
 .form-label.full { grid-column: 1 / -1; }
+.payment-method-picker.full { min-width: 0; grid-column: 1 / -1; margin: 2px 0 0; padding: 0; border: 0; }
+.payment-method-picker legend { margin-bottom: 8px; color: #506880; font-size: 10px; font-weight: 800; }
+.payment-method-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.payment-method-option { display: flex; min-height: 68px; align-items: flex-start; gap: 10px; padding: 13px; border: 1px solid #dce3f0; border-radius: 13px; background: linear-gradient(130deg, #f7f6ff, #fff); color: var(--ink); cursor: pointer; }
+.payment-method-option:has(input:checked) { border-color: #aaa3ed; background: linear-gradient(130deg, #f0efff, #f6fcfa); box-shadow: 0 0 0 2px rgba(91,81,189,.08); }
+.payment-method-option input { margin: 3px 0 0; accent-color: var(--accent); }
+.payment-method-option span { display: grid; gap: 4px; }
+.payment-method-option strong { font-size: 11px; }
+.payment-method-option small { color: #78889b; font-size: 9px; line-height: 1.5; }
 .order-line { display: grid; grid-template-columns: 66px 1fr auto; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #edf1f4; }
 .order-line img { width: 66px; height: 58px; padding: 5px; border-radius: 10px; background: #edf3f8; object-fit: contain; }
 .order-line h3 { margin: 0; color: #304c68; font-size: 11px; }
@@ -262,10 +271,13 @@ img { display: block; max-width: 100%; }
 .admin-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
 .admin-title-row h2 { margin: 0; color: var(--ink); font: 400 27px "Instrument Serif", Georgia, serif; }
 .admin-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.order-admin-table { min-width: 900px; }
 .admin-table th, .admin-table td { padding: 11px 9px; border-bottom: 1px solid #edf1f5; text-align: left; vertical-align: middle; }
 .admin-table th { color: #8a98a7; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; }
 .admin-table td { color: #405a74; }
 .payment-status { display: inline-flex; align-items: center; min-height: 24px; padding: 5px 8px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.payment-method-tag { display: inline-flex; padding: 5px 8px; border: 1px solid #d9def0; border-radius: 999px; background: #f1f0ff; color: #5c51a8; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.method-offline { border-color: #eed8b9; background: #fff6e7; color: #946723; }
 .status-paid { border-color: #bde7d9; background: #eaf8f2; color: #167a63; }
 .status-pending, .status-starting { border-color: #d7d0fb; background: #f1efff; color: #5144b5; }
 .status-failed, .status-unknown { border-color: #f2d1c8; background: #fff0eb; color: #a84e40; }
@@ -372,6 +384,7 @@ img { display: block; max-width: 100%; }
   .hero-subtitle { max-width: 310px; }
   .guide-cards { grid-template-columns: 1fr 1fr; }
   .form-grid, .editor-grid { grid-template-columns: 1fr; }
+  .payment-method-options { grid-template-columns: 1fr; }
   .analytics-cards { grid-template-columns: 1fr 1fr; }
   .bar-row { grid-template-columns: 85px 1fr auto; }
 }
