@@ -229,12 +229,26 @@ img { display: block; max-width: 100%; }
 .admin-tab:hover, .admin-tab.active { background: #edf4fa; color: var(--accent); }
 .admin-content { min-width: 0; }
 .admin-content .panel { padding: 20px; }
+.payment-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 17px 0 10px; }
+.payment-metric { min-width: 0; padding: 14px; border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 13px; background: linear-gradient(145deg, #f2f0ff, #fff); }
+.payment-metric span { display: block; color: #68748d; font-size: 10px; font-weight: 700; }
+.payment-metric strong { display: block; margin-top: 7px; overflow-wrap: anywhere; color: var(--ink); font: 700 16px "Space Mono", monospace; }
+.metric-paid { border-top-color: var(--teal); background: linear-gradient(145deg, #e9f8f3, #fff); }
+.metric-collected { border-top-color: var(--gold); background: linear-gradient(145deg, #fff5e6, #fff); }
+.metric-awaiting { border-top-color: var(--coral); background: linear-gradient(145deg, #fff0ed, #fff); }
+.payment-dashboard-note { margin: 0 0 14px; }
 .admin-title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 15px; }
 .admin-title-row h2 { margin: 0; color: var(--ink); font: 400 27px "Instrument Serif", Georgia, serif; }
 .admin-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .admin-table th, .admin-table td { padding: 11px 9px; border-bottom: 1px solid #edf1f5; text-align: left; vertical-align: middle; }
 .admin-table th { color: #8a98a7; font-size: 9px; letter-spacing: .06em; text-transform: uppercase; }
 .admin-table td { color: #405a74; }
+.payment-status { display: inline-flex; align-items: center; min-height: 24px; padding: 5px 8px; border: 1px solid transparent; border-radius: 999px; font-size: 9px; font-weight: 700; white-space: nowrap; }
+.status-paid { border-color: #bde7d9; background: #eaf8f2; color: #167a63; }
+.status-pending, .status-starting { border-color: #d7d0fb; background: #f1efff; color: #5144b5; }
+.status-failed, .status-unknown { border-color: #f2d1c8; background: #fff0eb; color: #a84e40; }
+.status-unpaid { border-color: #eadfbd; background: #fff8e9; color: #876b2b; }
+.payment-receipt { display: block; margin-top: 5px; color: #66758a; font: 9px "Space Mono", monospace; overflow-wrap: anywhere; }
 .admin-product { display: flex; align-items: center; gap: 9px; min-width: 160px; font-weight: 700; }
 .admin-product img { width: 48px; height: 42px; padding: 4px; border-radius: 8px; background: #edf3f8; object-fit: contain; }
 .admin-actions { display: flex; gap: 6px; }
@@ -263,6 +277,7 @@ img { display: block; max-width: 100%; }
 @media (max-width: 900px) {
   .nav-links { gap: 18px; }
   .product-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .payment-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .detail-layout { grid-template-columns: 1fr; gap: 15px; }
   .detail-copy { padding-top: 6px; }
   .gallery-main, .gallery-main img { min-height: 380px; height: 380px; }
