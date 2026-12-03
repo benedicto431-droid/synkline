@@ -2,7 +2,12 @@ const app = document.querySelector("#app");
 const FALLBACK_IMAGE = "/images/laptop-silver.jpg";
 const CART_KEY = "synkline-cart";
 const VISITOR_KEY = "synkline-visitor";
+const LAST_ORDER_KEY = "synkline-last-order-reference";
+const SHOWCASE_IMAGE_COUNT = 10;
 let accentColor = "#2469c9";
+let brandLogoPath = "";
+let brandLogoChecked = false;
+let brandLogoChecking = false;
 
 const escapeHtml = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -94,6 +99,60 @@ function reportImageFailures() {
   });
 }
 
+function loadBrandLogos() {
+  const applyLogo = (image) => {
+    const fallback = image.parentElement?.querySelector(".brand-icon");
+    image.onload = () => {
+      image.hidden = false;
+      if (fallback) fallback.hidden = true;
+    };
+    image.src = brandLogoPath;
+  };
+  const images = [...document.querySelectorAll("[data-brand-logo]")];
+  if (!images.length) return;
+  if (brandLogoPath) {
+    images.forEach(applyLogo);
+    return;
+  }
+  if (brandLogoChecked || brandLogoChecking) return;
+
+  brandLogoChecking = true;
+  const candidates = [
+    "/static/images/logo.png",
+    "/static/images/logo.svg",
+    "/static/images/logo.webp",
+    "/static/images/logo.jpg",
+    "/static/images/logo.jpeg",
+  ];
+  let candidateIndex = 0;
+  const probe = new Image();
+  const tryNext = () => {
+    if (candidateIndex >= candidates.length) {
+      brandLogoChecking = false;
+      brandLogoChecked = true;
+      return;
+    }
+    probe.src = candidates[candidateIndex++];
+  };
+  probe.onload = () => {
+    brandLogoPath = probe.src;
+    brandLogoChecking = false;
+    brandLogoChecked = true;
+    document.querySelectorAll("[data-brand-logo]").forEach(applyLogo);
+  };
+  probe.onerror = tryNext;
+  tryNext();
+}
+
+function loadShowcaseImage(image, index, fallback) {
+  const number = index + 1;
+  image.onerror = () => {
+    image.onerror = null;
+    image.src = safeImage(fallback || FALLBACK_IMAGE);
+  };
+  image.src = `/static/images/laptop${number}.jpg`;
+}
+
 function getVisitorId() {
   try {
     let id = localStorage.getItem(VISITOR_KEY);
@@ -126,6 +185,7 @@ function shell(content, options = {}) {
         <div class="nav-inner">
           <a class="brand" href="/" aria-label="Synkline Stores home">
             <span class="brand-icon" aria-hidden="true">S</span>
+            <img class="brand-logo" data-brand-logo alt="" aria-hidden="true" hidden />
             <span>synkline<span class="brand-dot">.</span></span>
           </a>
           <nav class="nav-links" aria-label="Main navigation">
@@ -151,7 +211,11 @@ function shell(content, options = {}) {
       <footer class="site-footer">
         <div class="wrap footer-inner">
           <div>
-            <a class="brand" href="/"><span>synkline<span class="brand-dot">.</span></span></a>
+            <a class="brand" href="/" aria-label="Synkline Stores home">
+              <span class="brand-icon" aria-hidden="true">S</span>
+              <img class="brand-logo" data-brand-logo alt="" aria-hidden="true" hidden />
+              <span>synkline<span class="brand-dot">.</span></span>
+            </a>
             <p class="footer-description">Straightforward laptop shopping, with the details you need and room to choose at your own pace.</p>
           </div>
           <nav class="footer-links" aria-label="Footer navigation">
@@ -165,6 +229,7 @@ function shell(content, options = {}) {
 }
 
 function headerActions() {
+  loadBrandLogos();
   document.querySelector("[data-menu-toggle]")?.addEventListener("click", () => {
     document.querySelector("[data-mobile-links]")?.classList.toggle("open");
   });
@@ -263,9 +328,9 @@ async function showHome() {
             <h1 class="display-title" data-hero-title>${copy[0]}</h1>
             <p class="hero-subtitle" data-hero-copy>${copy[1]}</p>
             <div class="hero-actions"><a class="button button-primary" href="#catalog">Explore the lineup <span aria-hidden="true">→</span></a><a class="button button-secondary" href="#compare">Compare models</a></div>
-            <div class="hero-dots" role="group" aria-label="Showcase slides">${slideCopy.map((_, index) => `<button class="hero-dot ${index === heroIndex % slideCopy.length ? "active" : ""}" type="button" data-hero-dot="${index}" aria-label="Show showcase slide ${index + 1}"></button>`).join("")}</div>
+            <div class="hero-dots" role="group" aria-label="Showcase slides">${Array.from({ length: SHOWCASE_IMAGE_COUNT }, (_, index) => `<button class="hero-dot ${index === heroIndex % SHOWCASE_IMAGE_COUNT ? "active" : ""}" type="button" data-hero-dot="${index}" aria-label="Show laptop image ${index + 1} of ${SHOWCASE_IMAGE_COUNT}"></button>`).join("")}</div>
           </div>
-          <div class="hero-visual"><img class="hero-image" data-hero-image src="${escapeHtml(safeImage(hero?.images?.[0] || "/images/store-hero.jpg"))}" alt="${escapeHtml(hero ? `${hero.name} laptop` : "A laptop from the Synkline collection")}" data-fallback /><span class="hero-caption" data-hero-caption>${escapeHtml(hero?.name || "A considered collection")}</span></div>
+          <div class="hero-visual"><img class="hero-image" data-hero-image alt="Laptop ${heroIndex + 1} from the Synkline collection" /><span class="hero-caption" data-hero-caption>Laptop ${heroIndex + 1} / ${SHOWCASE_IMAGE_COUNT}</span></div>
         </section>
         <section class="wrap section" id="catalog">
           <div class="section-heading"><div><p class="eyebrow">The lineup</p><h2 class="section-title">Meet your next laptop.</h2><p class="section-copy">Every pick has clear specifications, honest availability, and room to compare before you decide.</p></div><span class="guest-note">Guest checkout · No account needed</span></div>
@@ -277,6 +342,7 @@ async function showHome() {
       </main>`);
     headerActions();
     reportImageFailures();
+    updateHero();
     document.querySelectorAll("[data-category]").forEach((button) => button.addEventListener("click", () => {
       category = button.dataset.category;
       render();
@@ -327,24 +393,25 @@ async function showHome() {
     const copy = slideCopy[heroIndex % slideCopy.length];
     const image = document.querySelector("[data-hero-image]");
     if (image) {
-      image.src = safeImage(product?.images?.[0] || "/images/store-hero.jpg");
-      image.alt = product ? `${product.name} laptop` : "A laptop from the Synkline collection";
+      image.classList.add("is-changing");
+      loadShowcaseImage(image, heroIndex % SHOWCASE_IMAGE_COUNT, product?.images?.[0] || FALLBACK_IMAGE);
+      image.alt = `Laptop ${heroIndex % SHOWCASE_IMAGE_COUNT + 1} from the Synkline collection`;
+      window.setTimeout(() => image.classList.remove("is-changing"), 320);
     }
     const title = document.querySelector("[data-hero-title]");
     const text = document.querySelector("[data-hero-copy]");
     const caption = document.querySelector("[data-hero-caption]");
     if (title) title.textContent = copy[0];
     if (text) text.textContent = copy[1];
-    if (caption) caption.textContent = product?.name || "A considered collection";
-    document.querySelectorAll("[data-hero-dot]").forEach((button) => button.classList.toggle("active", Number(button.dataset.heroDot) === heroIndex % slideCopy.length));
-    reportImageFailures();
+    if (caption) caption.textContent = `Laptop ${heroIndex % SHOWCASE_IMAGE_COUNT + 1} / ${SHOWCASE_IMAGE_COUNT}`;
+    document.querySelectorAll("[data-hero-dot]").forEach((button) => button.classList.toggle("active", Number(button.dataset.heroDot) === heroIndex % SHOWCASE_IMAGE_COUNT));
   };
 
   render();
   window.setInterval(() => {
-    heroIndex = (heroIndex + 1) % Math.max(products.length, 3);
+    heroIndex = (heroIndex + 1) % SHOWCASE_IMAGE_COUNT;
     updateHero();
-  }, 5200);
+  }, 3000);
 }
 
 function specTiles(specs = {}) {
@@ -389,9 +456,14 @@ async function showProduct(productId) {
             <div class="detail-actions"><button class="button button-primary" type="button" data-add-detail ${Number(product.stock) < 1 ? "disabled" : ""}>Add to bag</button><a class="button button-secondary" href="/checkout">Go to checkout</a></div>
             <div class="service-points"><span>Guest checkout</span><span>No account required</span><span>Delivery details at checkout</span></div>
             <section class="assistant-card" aria-labelledby="assistant-heading">
-              <div class="assistant-top"><div><p class="eyebrow">Cohere product guide</p><h2 id="assistant-heading" class="assistant-title">Ask about this laptop.</h2><p class="assistant-copy">Ask about its listed specifications, performance, or portability. Answers are based on this product’s details.</p></div></div>
+              <div class="assistant-top"><div><p class="eyebrow">Your AI laptop guide</p><h2 id="assistant-heading" class="assistant-title">Need a second opinion?</h2><p class="assistant-copy">Ask about this laptop’s listed specs, performance, or portability. The assistant uses this model’s details to help you decide.</p></div><span class="assistant-badge" aria-label="AI assistant">AI</span></div>
+              <div class="assistant-prompts" aria-label="Suggested questions">
+                <button type="button" data-assistant-prompt="What kind of work is this laptop best suited for?">Best for my work?</button>
+                <button type="button" data-assistant-prompt="Is this laptop a good fit for school or university?">Good for school?</button>
+                <button type="button" data-assistant-prompt="What are the main trade-offs of this laptop?">Main trade-offs?</button>
+              </div>
               <div class="assistant-messages" data-chat-messages><div class="assistant-message">I’m ready to help you understand the specs. Send a question to start.</div></div>
-              <form class="assistant-form" data-chat-form><textarea class="textarea-field" name="question" required maxlength="1200" placeholder="For example: Is this suitable for photo editing?" aria-label="Question about this laptop"></textarea><button class="button button-primary" type="submit" data-chat-submit>Ask Cohere</button></form>
+              <form class="assistant-form" data-chat-form><textarea class="textarea-field" name="question" required maxlength="1200" placeholder="Ask anything about this laptop…" aria-label="Question about this laptop"></textarea><button class="button button-primary" type="submit" data-chat-submit>Ask the AI assistant</button></form>
             </section>
           </section>
         </div>
@@ -436,10 +508,16 @@ async function showProduct(productId) {
         output.insertAdjacentHTML("beforeend", `<div class="assistant-message error" role="status">${escapeHtml(text)}</div>`);
       } finally {
         submit.disabled = false;
-        submit.textContent = "Ask Cohere";
+        submit.textContent = "Ask the AI assistant";
       }
       output.scrollTop = output.scrollHeight;
     });
+    document.querySelectorAll("[data-assistant-prompt]").forEach((button) => button.addEventListener("click", () => {
+      const input = document.querySelector("[data-chat-form] [name='question']");
+      if (!input) return;
+      input.value = button.dataset.assistantPrompt || "";
+      input.form?.requestSubmit();
+    }));
   } catch {
     app.innerHTML = shell(`<main class="wrap section"><a href="/" class="back-link">← Back to all laptops</a><div class="panel" style="margin-top:18px"><h1 class="panel-title">This laptop isn’t available right now.</h1><p class="panel-copy">The product details could not be loaded.</p><a class="button button-primary" href="/">Return to the lineup</a></div></main>`);
     headerActions();
@@ -450,24 +528,53 @@ async function showCheckout() {
   app.innerHTML = shell('<main class="wrap"><div class="loading-block">Preparing your bag…</div></main>');
   headerActions();
   let products = [];
-  try { products = await api("/api/products"); } catch {}
+  let mpesaEnabled = false;
+  const [productsResult, settingsResult] = await Promise.allSettled([
+    api("/api/products"),
+    api("/api/settings"),
+  ]);
+  if (productsResult.status === "fulfilled") products = productsResult.value;
+  if (settingsResult.status === "fulfilled") mpesaEnabled = settingsResult.value.mpesaEnabled === true;
   let cart = readCart();
   let complete = null;
+  let paymentError = "";
+  if (!cart.length) {
+    try {
+      const savedReference = localStorage.getItem(LAST_ORDER_KEY) || "";
+      if (/^SK-[A-F0-9]{12}$/i.test(savedReference)) {
+        const savedStatus = await api(`/api/orders/${encodeURIComponent(savedReference)}/payment`);
+        complete = { reference: savedReference, ...savedStatus };
+      }
+    } catch (statusError) {
+      if (statusError.status === 404) localStorage.removeItem(LAST_ORDER_KEY);
+    }
+  }
   const render = () => {
     const rows = cart.map((line) => ({ line, product: products.find((item) => item.id === line.productId) })).filter((row) => row.product);
     const total = rows.reduce((sum, row) => sum + Number(row.product.price) * Number(row.line.quantity), 0);
     const checkoutContent = complete
-      ? `<main class="wrap checkout-layout"><section class="panel"><p class="eyebrow">Order received</p><h1 class="panel-title">Thank you. We have your request.</h1><p class="panel-copy">Your order reference is <strong>${escapeHtml(complete.reference)}</strong>. The store will contact you to confirm delivery and payment details.</p><div class="notice warning" style="margin-top:16px">Payment status: unpaid. This site records the order request but does not collect or charge card details.</div><a href="/" class="button button-primary" style="margin-top:18px">Continue shopping</a></section></main>`
+      ? (() => {
+          const paymentStatus = String(complete.paymentStatus || "unpaid").toLowerCase();
+          const paid = paymentStatus === "paid";
+          const message = paymentError
+            || (paid ? "Payment confirmed by M-Pesa. Your order is now paid."
+              : paymentStatus === "pending" ? "M-Pesa prompt sent. Check your phone and approve the payment."
+                : paymentStatus === "starting" ? "Your M-Pesa request is being prepared. Please wait a moment."
+                  : paymentStatus === "unknown" ? "We could not confirm whether the prompt was sent. Check your phone or contact the store before retrying."
+                    : mpesaEnabled ? "The order is saved, but payment has not been confirmed. You can try again."
+                      : "The order is saved as an unpaid request. M-Pesa is not connected yet.");
+          return `<main class="wrap checkout-layout"><section class="panel"><p class="eyebrow">${paid ? "Payment confirmed" : "Order received"}</p><h1 class="panel-title">${paid ? "Your laptop is paid for." : "Your order is saved."}</h1><p class="panel-copy">Order reference: <strong>${escapeHtml(complete.reference)}</strong></p><div class="notice ${paid ? "success" : "warning"} payment-notice" role="status">${escapeHtml(message)}</div>${!paid ? `<div class="payment-actions"><button class="button button-secondary" type="button" data-check-payment>Check payment status</button>${mpesaEnabled && paymentStatus !== "unknown" ? '<button class="button button-primary" type="button" data-retry-payment>Send M-Pesa prompt</button>' : ""}</div>` : complete.receipt ? `<p class="panel-copy receipt-copy">M-Pesa receipt: <strong>${escapeHtml(complete.receipt)}</strong></p>` : ""}<a href="/" class="button button-primary" style="margin-top:18px">Continue shopping</a></section></main>`;
+        })()
       : rows.length
         ? `<main class="wrap checkout-layout">
-            <section class="panel"><p class="eyebrow">Guest checkout</p><h1 class="panel-title">Delivery details.</h1><p class="panel-copy">No account required. Add a contact and delivery address so the store can follow up.</p>
+            <section class="panel"><p class="eyebrow">Guest checkout</p><h1 class="panel-title">Delivery details.</h1><p class="panel-copy">No account required. Add your contact and delivery address. ${mpesaEnabled ? "We’ll send an M-Pesa prompt to the phone number you provide." : "Payment is not connected yet, so this form will save an unpaid order request."}</p>
               <form class="form-grid" data-checkout-form>
                 <label class="form-label">Full name<input class="field" name="name" autocomplete="name" required maxlength="120" /></label>
                 <label class="form-label">Email address<input class="field" type="email" name="email" autocomplete="email" required maxlength="180" /></label>
-                <label class="form-label">Phone number<input class="field" type="tel" name="phone" autocomplete="tel" required maxlength="40" /></label>
+                <label class="form-label">M-Pesa phone number<input class="field" type="tel" name="phone" autocomplete="tel" inputmode="tel" placeholder="0712 345 678" required maxlength="40" /></label>
                 <label class="form-label full">Delivery address<textarea class="textarea-field" name="deliveryAddress" autocomplete="street-address" required maxlength="500"></textarea></label>
-                <div class="notice warning full">Submitting creates an order request. No card is charged here; payment arrangements are confirmed by the store.</div>
-                <button class="button button-primary full" type="submit" data-submit-order>Place order request · ${money(total)}</button>
+                <div class="notice ${mpesaEnabled ? "success" : "warning"} full">${mpesaEnabled ? "Secure M-Pesa checkout · Your order total is calculated by the store." : "M-Pesa is not connected. Add TUMA_EMAIL and TUMA_API_KEY through project Secrets to enable payment prompts."}</div>
+                <button class="button button-primary full" type="submit" data-submit-order>${mpesaEnabled ? "Place order & pay with M-Pesa" : "Save order request"} · ${money(total)}</button>
                 <p class="error-text full" data-order-error hidden></p>
               </form>
             </section>
@@ -496,23 +603,66 @@ async function showCheckout() {
       const error = document.querySelector("[data-order-error]");
       const values = Object.fromEntries(new FormData(form).entries());
       submit.disabled = true;
-      submit.textContent = "Sending order request…";
+      submit.textContent = mpesaEnabled ? "Preparing M-Pesa payment…" : "Saving order request…";
       error.hidden = true;
       try {
-        const order = await api("/api/orders", {
+        complete = await api("/api/orders", {
           method: "POST",
           body: { ...values, items: cart.map((line) => ({ productId: line.productId, quantity: Number(line.quantity) })) },
         });
-        complete = order;
+        try { localStorage.setItem(LAST_ORDER_KEY, complete.reference); } catch {}
         cart = [];
         saveCart(cart);
+        if (mpesaEnabled) {
+          try {
+            const payment = await api("/api/payments/mpesa", {
+              method: "POST",
+              body: { reference: complete.reference },
+            });
+            complete = { ...complete, ...payment };
+          } catch (paymentRequestError) {
+            paymentError = paymentRequestError.message || "M-Pesa could not start. Please check the order status before trying again.";
+            complete.paymentStatus = [409, 504].includes(paymentRequestError.status) ? "unknown" : "failed";
+          }
+        }
         render();
       } catch (requestError) {
         error.textContent = requestError.message || "We could not submit this order. Please try again.";
         error.hidden = false;
         submit.disabled = false;
-        submit.textContent = `Place order request · ${money(total)}`;
+        submit.textContent = `${mpesaEnabled ? "Place order & pay with M-Pesa" : "Save order request"} · ${money(total)}`;
       }
+    });
+    document.querySelector("[data-check-payment]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "Checking with M-Pesa…";
+      paymentError = "";
+      try {
+        const status = await api(`/api/orders/${encodeURIComponent(complete.reference)}/payment`);
+        complete.paymentStatus = status.paymentStatus;
+        complete.receipt = status.receipt || complete.receipt;
+      } catch (statusError) {
+        paymentError = statusError.message || "We could not check payment status. Please try again.";
+      }
+      render();
+    });
+    document.querySelector("[data-retry-payment]")?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "Sending prompt…";
+      paymentError = "";
+      try {
+        const payment = await api("/api/payments/mpesa", {
+          method: "POST",
+          body: { reference: complete.reference },
+        });
+        complete = { ...complete, ...payment };
+      } catch (paymentRequestError) {
+        paymentError = paymentRequestError.message || "M-Pesa could not start. Check payment status before trying again.";
+        complete.paymentStatus = [409, 504].includes(paymentRequestError.status) ? "unknown" : "failed";
+      }
+      render();
     });
   };
   render();
