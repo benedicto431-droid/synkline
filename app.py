@@ -1036,6 +1036,7 @@ def admin_list_orders() -> Any:
                 "total": row["total"],
                 "status": row["status"],
                 "paymentStatus": row["payment_status"],
+                "mpesaReceipt": row["mpesa_receipt"],
             }
             for row in rows
         ]
