@@ -552,12 +552,16 @@ async function showCheckout() {
   headerActions();
   let products = [];
   let mpesaEnabled = false;
+  let offlinePaymentEnabled = true;
   const [productsResult, settingsResult] = await Promise.allSettled([
     api("/api/products"),
     api("/api/settings"),
   ]);
   if (productsResult.status === "fulfilled") products = productsResult.value;
-  if (settingsResult.status === "fulfilled") mpesaEnabled = settingsResult.value.mpesaEnabled === true;
+  if (settingsResult.status === "fulfilled") {
+    mpesaEnabled = settingsResult.value.mpesaEnabled === true;
+    offlinePaymentEnabled = settingsResult.value.offlinePaymentEnabled !== false;
+  }
   let cart = readCart();
   let complete = null;
   let paymentError = "";
@@ -579,25 +583,31 @@ async function showCheckout() {
       ? (() => {
           const paymentStatus = String(complete.paymentStatus || "unpaid").toLowerCase();
           const paid = paymentStatus === "paid";
+          const offline = complete.paymentMethod === "offline";
           const message = paymentError
-            || (paid ? "Payment confirmed by M-Pesa. Your order is now paid."
+            || (paid ? offline ? "The store has recorded your cash-on-delivery payment." : "Payment confirmed by M-Pesa. Your order is now paid."
+              : offline ? "Your order is saved for cash on delivery. Pay in cash when it arrives; the store will record payment after receiving it."
               : paymentStatus === "pending" ? "M-Pesa prompt sent. Check your phone and approve the payment."
                 : paymentStatus === "starting" ? "Your M-Pesa request is being prepared. Please wait a moment."
                   : paymentStatus === "unknown" ? "We could not confirm whether the prompt was sent. Check your phone or contact the store before retrying."
                     : mpesaEnabled ? "The order is saved, but payment has not been confirmed. You can try again."
                       : "The order is saved as an unpaid request. M-Pesa is not connected yet.");
-          return `<main class="wrap checkout-layout"><section class="panel"><p class="eyebrow">${paid ? "Payment confirmed" : "Order received"}</p><h1 class="panel-title">${paid ? "Your laptop is paid for." : "Your order is saved."}</h1><p class="panel-copy">Order reference: <strong>${escapeHtml(complete.reference)}</strong></p><div class="notice ${paid ? "success" : "warning"} payment-notice" role="status">${escapeHtml(message)}</div>${!paid ? `<div class="payment-actions"><button class="button button-secondary" type="button" data-check-payment>Check payment status</button>${mpesaEnabled && paymentStatus !== "unknown" ? '<button class="button button-primary" type="button" data-retry-payment>Send M-Pesa prompt</button>' : ""}</div>` : complete.receipt ? `<p class="panel-copy receipt-copy">M-Pesa receipt: <strong>${escapeHtml(complete.receipt)}</strong></p>` : ""}<a href="/" class="button button-primary" style="margin-top:18px">Continue shopping</a></section></main>`;
+          return `<main class="wrap checkout-layout"><section class="panel"><p class="eyebrow">${paid ? "Payment confirmed" : offline ? "Cash on delivery" : "Order received"}</p><h1 class="panel-title">${paid ? "Your laptop is paid for." : "Your order is saved."}</h1><p class="panel-copy">Order reference: <strong>${escapeHtml(complete.reference)}</strong></p><div class="notice ${paid ? "success" : "warning"} payment-notice" role="status">${escapeHtml(message)}</div>${!paid && !offline ? `<div class="payment-actions"><button class="button button-secondary" type="button" data-check-payment>Check payment status</button>${mpesaEnabled && paymentStatus !== "unknown" ? '<button class="button button-primary" type="button" data-retry-payment>Send M-Pesa prompt</button>' : ""}</div>` : complete.receipt ? `<p class="panel-copy receipt-copy">M-Pesa receipt: <strong>${escapeHtml(complete.receipt)}</strong></p>` : ""}<a href="/" class="button button-primary" style="margin-top:18px">Continue shopping</a></section></main>`;
         })()
       : rows.length
         ? `<main class="wrap checkout-layout">
-            <section class="panel"><p class="eyebrow">Guest checkout</p><h1 class="panel-title">Delivery details.</h1><p class="panel-copy">No account required. Add your contact and delivery address. ${mpesaEnabled ? "We’ll send an M-Pesa prompt to the phone number you provide." : "Payment is not connected yet, so this form will save an unpaid order request."}</p>
+            <section class="panel"><p class="eyebrow">Guest checkout</p><h1 class="panel-title">Delivery details.</h1><p class="panel-copy">No account required. Add your contact and delivery address. ${mpesaEnabled ? "Choose M-Pesa to pay now, or pay cash when your laptop is delivered." : "M-Pesa is not connected yet. You can still place an order and pay cash on delivery."}</p>
               <form class="form-grid" data-checkout-form>
                 <label class="form-label">Full name<input class="field" name="name" autocomplete="name" required maxlength="120" /></label>
                 <label class="form-label">Email address<input class="field" type="email" name="email" autocomplete="email" required maxlength="180" /></label>
-                <label class="form-label">M-Pesa phone number<input class="field" type="tel" name="phone" autocomplete="tel" inputmode="tel" placeholder="0712 345 678" required maxlength="40" /></label>
+                <label class="form-label">Contact phone number<input class="field" type="tel" name="phone" autocomplete="tel" inputmode="tel" placeholder="0712 345 678" required maxlength="40" /></label>
                 <label class="form-label full">Delivery address<textarea class="textarea-field" name="deliveryAddress" autocomplete="street-address" required maxlength="500"></textarea></label>
-                <div class="notice ${mpesaEnabled ? "success" : "warning"} full">${mpesaEnabled ? "Secure M-Pesa checkout · Your order total is calculated by the store." : "M-Pesa is not connected. Add TUMA_EMAIL and TUMA_API_KEY through project Secrets to enable payment prompts."}</div>
-                <button class="button button-primary full" type="submit" data-submit-order>${mpesaEnabled ? "Place order & pay with M-Pesa" : "Save order request"} · ${money(total)}</button>
+                <fieldset class="payment-method-picker full"><legend>Choose how to pay</legend><div class="payment-method-options">
+                  ${mpesaEnabled ? `<label class="payment-method-option"><input type="radio" name="paymentMethod" value="mpesa" checked /><span><strong>M-Pesa</strong><small>Pay now with a prompt to your phone.</small></span></label>` : ""}
+                  ${offlinePaymentEnabled ? `<label class="payment-method-option"><input type="radio" name="paymentMethod" value="offline" ${mpesaEnabled ? "" : "checked"} /><span><strong>Cash on delivery</strong><small>Pay cash when your laptop is delivered.</small></span></label>` : ""}
+                </div></fieldset>
+                <div class="notice ${mpesaEnabled ? "success" : "warning"} full">${mpesaEnabled ? "M-Pesa is confirmed by Tuma. Cash-on-delivery orders stay pending until staff records the cash as received." : "Cash-on-delivery orders stay pending until staff records the cash as received."}</div>
+                <button class="button button-primary full" type="submit" data-submit-order>${mpesaEnabled ? "Place order & pay with M-Pesa" : "Place order · cash on delivery"} · ${money(total)}</button>
                 <p class="error-text full" data-order-error hidden></p>
               </form>
             </section>
@@ -607,6 +617,11 @@ async function showCheckout() {
     app.innerHTML = shell(checkoutContent);
     headerActions();
     reportImageFailures();
+    document.querySelectorAll('[name="paymentMethod"]').forEach((input) => input.addEventListener("change", (event) => {
+      const method = event.currentTarget.value;
+      const button = document.querySelector("[data-submit-order]");
+      if (button) button.textContent = `${method === "mpesa" ? "Place order & pay with M-Pesa" : "Place order · cash on delivery"} · ${money(total)}`;
+    }));
     document.querySelectorAll("[data-quantity]").forEach((button) => button.addEventListener("click", () => {
       const id = button.dataset.quantity;
       const delta = Number(button.dataset.delta);
@@ -626,7 +641,7 @@ async function showCheckout() {
       const error = document.querySelector("[data-order-error]");
       const values = Object.fromEntries(new FormData(form).entries());
       submit.disabled = true;
-      submit.textContent = mpesaEnabled ? "Preparing M-Pesa payment…" : "Saving order request…";
+      submit.textContent = values.paymentMethod === "mpesa" ? "Preparing M-Pesa payment…" : "Saving offline order…";
       error.hidden = true;
       try {
         complete = await api("/api/orders", {
@@ -636,7 +651,7 @@ async function showCheckout() {
         try { localStorage.setItem(LAST_ORDER_KEY, complete.reference); } catch {}
         cart = [];
         saveCart(cart);
-        if (mpesaEnabled) {
+        if (values.paymentMethod === "mpesa") {
           try {
             const payment = await api("/api/payments/mpesa", {
               method: "POST",
@@ -653,7 +668,7 @@ async function showCheckout() {
         error.textContent = requestError.message || "We could not submit this order. Please try again.";
         error.hidden = false;
         submit.disabled = false;
-        submit.textContent = `${mpesaEnabled ? "Place order & pay with M-Pesa" : "Save order request"} · ${money(total)}`;
+        submit.textContent = `${values.paymentMethod === "mpesa" ? "Place order & pay with M-Pesa" : "Place order · cash on delivery"} · ${money(total)}`;
       }
     });
     document.querySelector("[data-check-payment]")?.addEventListener("click", async (event) => {
@@ -909,20 +924,43 @@ async function drawAdmin(tab, editing = null, notice = "") {
       unknown: "Check payment",
       unpaid: "Unpaid",
     };
-    content.innerHTML = `<div class="panel"><div class="admin-title-row"><div><h2>Guest orders</h2><p class="panel-copy">Orders, M-Pesa confirmations, and receipts.</p></div><button class="button button-secondary button-small" type="button" data-refresh-admin>Refresh</button></div>
+    const paymentMethodLabels = { mpesa: "M-Pesa", offline: "Cash on delivery" };
+    content.innerHTML = `<div class="panel"><div class="admin-title-row"><div><h2>Guest orders</h2><p class="panel-copy">Orders, payment methods, receipts, and offline payment confirmations.</p></div><button class="button button-secondary button-small" type="button" data-refresh-admin>Refresh</button></div>
       <div class="payment-summary">
         <div class="payment-metric metric-orders"><span>All orders</span><strong>${orders.length}</strong></div>
         <div class="payment-metric metric-paid"><span>Paid orders</span><strong>${paidOrders.length}</strong></div>
         <div class="payment-metric metric-collected"><span>Collected</span><strong>${money(collected)}</strong></div>
         <div class="payment-metric metric-awaiting"><span>Awaiting payment</span><strong>${awaitingPayment}</strong></div>
       </div>
-      <p class="small-muted payment-dashboard-note">Only payments confirmed directly with Tuma are counted as paid or included in collected sales.</p>
-      ${orders.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Reference</th><th>Customer</th><th>Contact</th><th>Items</th><th>Total</th><th>Payment</th></tr></thead><tbody>${orders.map((order) => {
+      <p class="small-muted payment-dashboard-note">M-Pesa is confirmed with Tuma. Cash-on-delivery orders count as paid only after staff records the cash in this dashboard.</p>
+      ${orders.length ? `<div class="admin-table-wrap"><table class="admin-table order-admin-table"><thead><tr><th>Reference</th><th>Customer</th><th>Contact</th><th>Items</th><th>Total</th><th>Method</th><th>Payment</th><th>Update</th></tr></thead><tbody>${orders.map((order) => {
         const status = String(order.paymentStatus || "unpaid").toLowerCase();
         const badgeStatus = Object.hasOwn(paymentLabels, status) ? status : "unpaid";
-        return `<tr><td><strong>${escapeHtml(order.reference)}</strong><br /><span class="small-muted">${escapeHtml(order.status)}</span></td><td>${escapeHtml(order.name)}<br /><span class="small-muted">${escapeHtml(order.deliveryAddress)}</span></td><td>${escapeHtml(order.email)}<br />${escapeHtml(order.phone)}</td><td>${(order.items || []).map((item) => `${escapeHtml(item.productId)} × ${Number(item.quantity)}`).join("<br />")}</td><td>${money(order.total)}</td><td><span class="payment-status status-${badgeStatus}">${paymentLabels[badgeStatus]}</span>${order.mpesaReceipt ? `<span class="payment-receipt">Receipt ${escapeHtml(order.mpesaReceipt)}</span>` : ""}</td></tr>`;
+        const method = String(order.paymentMethod || "mpesa").toLowerCase();
+        const offline = method === "offline";
+        return `<tr><td><strong>${escapeHtml(order.reference)}</strong><br /><span class="small-muted">${escapeHtml(order.status)}</span></td><td>${escapeHtml(order.name)}<br /><span class="small-muted">${escapeHtml(order.deliveryAddress)}</span></td><td>${escapeHtml(order.email)}<br />${escapeHtml(order.phone)}</td><td>${(order.items || []).map((item) => `${escapeHtml(item.productId)} × ${Number(item.quantity)}`).join("<br />")}</td><td>${money(order.total)}</td><td><span class="payment-method-tag method-${offline ? "offline" : "mpesa"}">${paymentMethodLabels[method] || "M-Pesa"}</span></td><td><span class="payment-status status-${badgeStatus}">${paymentLabels[badgeStatus]}</span>${order.mpesaReceipt ? `<span class="payment-receipt">Receipt ${escapeHtml(order.mpesaReceipt)}</span>` : ""}</td><td>${offline ? `<button class="button ${status === "paid" ? "button-secondary" : "button-primary"} button-small" type="button" data-manual-payment="${escapeHtml(order.reference)}" data-payment-status="${status === "paid" ? "unpaid" : "paid"}">${status === "paid" ? "Mark unpaid" : "Mark paid"}</button>` : '<span class="small-muted">Automatic</span>'}</td></tr>`;
       }).join("")}</tbody></table></div>` : '<div class="empty-state">No guest orders have been placed yet.</div>'}</div>`;
     document.querySelector("[data-refresh-admin]")?.addEventListener("click", () => drawAdmin("orders"));
+    document.querySelectorAll("[data-manual-payment]").forEach((button) => button.addEventListener("click", async () => {
+      const reference = button.dataset.manualPayment;
+      const paymentStatus = button.dataset.paymentStatus;
+      const explanation = paymentStatus === "paid"
+        ? `Confirm you received offline payment for order ${reference}?`
+        : `Remove the paid status for order ${reference}?`;
+      if (!window.confirm(explanation)) return;
+      button.disabled = true;
+      try {
+        await api(`/api/admin/orders/${encodeURIComponent(reference)}/payment`, {
+          method: "PUT",
+          body: { paymentStatus },
+        });
+        toast(paymentStatus === "paid" ? "Offline payment recorded." : "Order payment marked unpaid.");
+        drawAdmin("orders");
+      } catch (paymentError) {
+        toast(paymentError.message || "Payment status could not be updated.");
+        button.disabled = false;
+      }
+    }));
   } else if (tab === "appearance") {
     let settings;
     try { settings = await api("/api/settings"); }
