@@ -873,14 +873,38 @@ async function drawAdmin(tab, editing = null, notice = "") {
     let orders;
     try { orders = await api("/api/admin/orders"); }
     catch (error) { content.innerHTML = `<div class="panel"><p class="error-text">${escapeHtml(error.message)}</p></div>`; return; }
-    content.innerHTML = `<div class="panel"><div class="admin-title-row"><div><h2>Guest orders</h2><p class="panel-copy">Order requests and contact details supplied at checkout.</p></div><button class="button button-secondary button-small" type="button" data-refresh-admin>Refresh</button></div>
-      ${orders.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Reference</th><th>Customer</th><th>Contact</th><th>Items</th><th>Total</th><th>Payment</th></tr></thead><tbody>${orders.map((order) => `<tr><td><strong>${escapeHtml(order.reference)}</strong><br /><span class="small-muted">${escapeHtml(order.status)}</span></td><td>${escapeHtml(order.name)}<br /><span class="small-muted">${escapeHtml(order.deliveryAddress)}</span></td><td>${escapeHtml(order.email)}<br />${escapeHtml(order.phone)}</td><td>${(order.items || []).map((item) => `${escapeHtml(item.productId)} × ${Number(item.quantity)}`).join("<br />")}</td><td>${money(order.total)}</td><td>${escapeHtml(order.paymentStatus)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty-state">No guest orders have been placed yet.</div>'}</div>`;
+    const paidOrders = orders.filter((order) => String(order.paymentStatus).toLowerCase() === "paid");
+    const collected = paidOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
+    const awaitingPayment = orders.filter((order) =>
+      ["unpaid", "pending", "starting", "unknown"].includes(String(order.paymentStatus).toLowerCase()),
+    ).length;
+    const paymentLabels = {
+      paid: "Paid",
+      pending: "Awaiting M-Pesa",
+      starting: "Starting",
+      failed: "Failed",
+      unknown: "Check payment",
+      unpaid: "Unpaid",
+    };
+    content.innerHTML = `<div class="panel"><div class="admin-title-row"><div><h2>Guest orders</h2><p class="panel-copy">Orders, M-Pesa confirmations, and receipts.</p></div><button class="button button-secondary button-small" type="button" data-refresh-admin>Refresh</button></div>
+      <div class="payment-summary">
+        <div class="payment-metric metric-orders"><span>All orders</span><strong>${orders.length}</strong></div>
+        <div class="payment-metric metric-paid"><span>Paid orders</span><strong>${paidOrders.length}</strong></div>
+        <div class="payment-metric metric-collected"><span>Collected</span><strong>${money(collected)}</strong></div>
+        <div class="payment-metric metric-awaiting"><span>Awaiting payment</span><strong>${awaitingPayment}</strong></div>
+      </div>
+      <p class="small-muted payment-dashboard-note">Only payments confirmed directly with Tuma are counted as paid or included in collected sales.</p>
+      ${orders.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Reference</th><th>Customer</th><th>Contact</th><th>Items</th><th>Total</th><th>Payment</th></tr></thead><tbody>${orders.map((order) => {
+        const status = String(order.paymentStatus || "unpaid").toLowerCase();
+        const badgeStatus = Object.hasOwn(paymentLabels, status) ? status : "unpaid";
+        return `<tr><td><strong>${escapeHtml(order.reference)}</strong><br /><span class="small-muted">${escapeHtml(order.status)}</span></td><td>${escapeHtml(order.name)}<br /><span class="small-muted">${escapeHtml(order.deliveryAddress)}</span></td><td>${escapeHtml(order.email)}<br />${escapeHtml(order.phone)}</td><td>${(order.items || []).map((item) => `${escapeHtml(item.productId)} × ${Number(item.quantity)}`).join("<br />")}</td><td>${money(order.total)}</td><td><span class="payment-status status-${badgeStatus}">${paymentLabels[badgeStatus]}</span>${order.mpesaReceipt ? `<span class="payment-receipt">Receipt ${escapeHtml(order.mpesaReceipt)}</span>` : ""}</td></tr>`;
+      }).join("")}</tbody></table></div>` : '<div class="empty-state">No guest orders have been placed yet.</div>'}</div>`;
     document.querySelector("[data-refresh-admin]")?.addEventListener("click", () => drawAdmin("orders"));
   } else if (tab === "appearance") {
     let settings;
     try { settings = await api("/api/settings"); }
     catch (error) { content.innerHTML = `<div class="panel"><p class="error-text">${escapeHtml(error.message)}</p></div>`; return; }
-    content.innerHTML = `<div class="panel"><h2 class="panel-title">Store appearance.</h2><p class="panel-copy">Choose the main accent used for links, primary actions, and key highlights.</p><form data-theme-form><div class="color-control"><input type="color" name="accentColor" value="${escapeHtml(settings.accentColor || accentColor)}" aria-label="Choose store accent color" /><span class="small-muted" data-color-label>${escapeHtml(settings.accentColor || accentColor)}</span></div><p class="notice" style="margin-top:17px">The current showroom palette is blue, white, and grey. This setting updates the accent color across the public storefront.</p><button class="button button-primary" type="submit" style="margin-top:16px">Save appearance</button><p class="error-text" data-theme-error hidden></p></form></div>`;
+    content.innerHTML = `<div class="panel"><h2 class="panel-title">Store appearance.</h2><p class="panel-copy">Choose the main accent used for links, primary actions, and key highlights.</p><form data-theme-form><div class="color-control"><input type="color" name="accentColor" value="${escapeHtml(settings.accentColor || accentColor)}" aria-label="Choose store accent color" /><span class="small-muted" data-color-label>${escapeHtml(settings.accentColor || accentColor)}</span></div><p class="notice" style="margin-top:17px">The showroom now uses indigo, teal, coral, and gold accents. This setting updates the primary accent across the public storefront.</p><button class="button button-primary" type="submit" style="margin-top:16px">Save appearance</button><p class="error-text" data-theme-error hidden></p></form></div>`;
     document.querySelector('[name="accentColor"]')?.addEventListener("input", (event) => {
       accentColor = event.currentTarget.value;
       document.documentElement.style.setProperty("--accent", accentColor);
