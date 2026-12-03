@@ -163,6 +163,7 @@ def initialize_database() -> None:
                 total REAL NOT NULL,
                 status TEXT NOT NULL,
                 payment_status TEXT NOT NULL,
+                payment_method TEXT NOT NULL DEFAULT 'mpesa',
                 created_at TEXT NOT NULL,
                 checkout_request_id TEXT,
                 merchant_request_id TEXT,
@@ -179,6 +180,7 @@ def initialize_database() -> None:
             ("merchant_request_id", "TEXT"),
             ("mpesa_receipt", "TEXT"),
             ("payment_updated_at", "TEXT"),
+            ("payment_method", "TEXT NOT NULL DEFAULT 'mpesa'"),
         ):
             if column not in order_columns:
                 db.execute(f"ALTER TABLE orders ADD COLUMN {column} {column_type}")
@@ -356,6 +358,7 @@ def get_store_settings() -> Any:
                 os.environ.get("TUMA_EMAIL", "").strip()
                 and os.environ.get("TUMA_API_KEY", "").strip()
             ),
+            "offlinePaymentEnabled": True,
         }
     )
 
@@ -500,9 +503,17 @@ def create_guest_order() -> Any:
     email = str(payload.get("email", "")).strip().lower()
     phone = str(payload.get("phone", "")).strip()
     address = str(payload.get("deliveryAddress", "")).strip()
+    payment_method = str(payload.get("paymentMethod", "mpesa")).strip().lower()
     items = payload.get("items")
     if not name or not phone or not address or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         return jsonify({"error": "Enter a name, valid email, phone number, and delivery address."}), 400
+    if payment_method not in {"mpesa", "offline"}:
+        return jsonify({"error": "Choose M-Pesa or offline payment."}), 400
+    if payment_method == "mpesa" and not (
+        os.environ.get("TUMA_EMAIL", "").strip()
+        and os.environ.get("TUMA_API_KEY", "").strip()
+    ):
+        return jsonify({"error": "M-Pesa is unavailable. Choose offline payment or contact the store."}), 503
     if not isinstance(items, list) or not items:
         return jsonify({"error": "Your cart is empty."}), 400
 
@@ -534,8 +545,8 @@ def create_guest_order() -> Any:
             db.execute(
                 """
                 INSERT INTO orders
-                (id, reference, name, email, phone, delivery_address, items_json, total, status, payment_status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (id, reference, name, email, phone, delivery_address, items_json, total, status, payment_status, payment_method, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     order_id,
@@ -548,6 +559,7 @@ def create_guest_order() -> Any:
                     round(total, 2),
                     "received",
                     "unpaid",
+                    payment_method,
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
@@ -570,6 +582,7 @@ def create_guest_order() -> Any:
                 "total": round(total, 2),
                 "status": "received",
                 "paymentStatus": "unpaid",
+                "paymentMethod": payment_method,
             }
         ),
         201,
@@ -661,7 +674,7 @@ def _query_tuma_payment(checkout_request_id: str) -> dict[str, str] | None:
 def _refresh_order_payment(reference: str) -> dict[str, Any] | None:
     with get_db() as db:
         order = db.execute(
-            "SELECT reference, payment_status, checkout_request_id, mpesa_receipt FROM orders WHERE reference = ?",
+            "SELECT reference, payment_status, payment_method, checkout_request_id, mpesa_receipt FROM orders WHERE reference = ?",
             (reference,),
         ).fetchone()
     if not order:
@@ -672,6 +685,7 @@ def _refresh_order_payment(reference: str) -> dict[str, Any] | None:
         return {
             "paymentStatus": current_status,
             "receipt": order["mpesa_receipt"],
+            "paymentMethod": order["payment_method"],
         }
 
     provider_status = _query_tuma_payment(checkout_id)
@@ -695,6 +709,7 @@ def _refresh_order_payment(reference: str) -> dict[str, Any] | None:
     return {
         "paymentStatus": current_status,
         "receipt": provider_status.get("receipt") if provider_status else order["mpesa_receipt"],
+        "paymentMethod": order["payment_method"],
     }
 
 
@@ -710,13 +725,15 @@ def initiate_mpesa_payment() -> Any:
     with get_db() as db:
         order = db.execute(
             """
-            SELECT reference, phone, total, payment_status, checkout_request_id, payment_updated_at
+            SELECT reference, phone, total, payment_status, payment_method, checkout_request_id, payment_updated_at
             FROM orders WHERE reference = ?
             """,
             (reference,),
         ).fetchone()
     if not order:
         return jsonify({"error": "Order not found."}), 404
+    if order["payment_method"] != "mpesa":
+        return jsonify({"error": "This order is set up for offline payment."}), 409
     if str(order["payment_status"]).lower() == "paid":
         return jsonify({"paymentStatus": "paid", "message": "This order is already paid."})
 
@@ -1036,11 +1053,42 @@ def admin_list_orders() -> Any:
                 "total": row["total"],
                 "status": row["status"],
                 "paymentStatus": row["payment_status"],
+                "paymentMethod": row["payment_method"],
                 "mpesaReceipt": row["mpesa_receipt"],
             }
             for row in rows
         ]
     )
+
+
+@app.put("/api/admin/orders/<reference>/payment")
+@require_admin
+def admin_update_offline_payment(reference: str) -> Any:
+    reference = reference.strip().upper()
+    if not re.fullmatch(r"SK-[A-F0-9]{12}", reference):
+        return jsonify({"error": "Enter a valid order reference."}), 400
+    payload = request.get_json(silent=True) or {}
+    payment_status = str(payload.get("paymentStatus", "")).strip().lower()
+    if payment_status not in {"paid", "unpaid"}:
+        return jsonify({"error": "Payment status must be paid or unpaid."}), 400
+    with get_db() as db:
+        order = db.execute(
+            "SELECT payment_method FROM orders WHERE reference = ?",
+            (reference,),
+        ).fetchone()
+        if not order:
+            return jsonify({"error": "Order not found."}), 404
+        if order["payment_method"] != "offline":
+            return jsonify({"error": "Only offline orders can be updated manually."}), 409
+        db.execute(
+            """
+            UPDATE orders
+            SET payment_status = ?, payment_updated_at = ?
+            WHERE reference = ? AND payment_method = 'offline'
+            """,
+            (payment_status, datetime.now(timezone.utc).isoformat(), reference),
+        )
+    return jsonify({"reference": reference, "paymentMethod": "offline", "paymentStatus": payment_status})
 
 
 @app.put("/api/admin/settings")
