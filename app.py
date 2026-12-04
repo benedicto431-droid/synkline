@@ -845,6 +845,30 @@ def initiate_mpesa_payment() -> Any:
             },
             timeout=20,
         )
+        if response.status_code >= 400:
+            status_code = int(response.status_code)
+            payment_status = "unknown" if status_code == 408 or status_code >= 500 else "failed"
+            with get_db() as db:
+                db.execute(
+                    "UPDATE orders SET payment_status = ?, payment_updated_at = ? WHERE reference = ?",
+                    (payment_status, datetime.now(timezone.utc).isoformat(), reference),
+                )
+            app.logger.warning(
+                "Tuma STK endpoint returned HTTP %s; payment status set to %s.",
+                status_code,
+                payment_status,
+            )
+            if payment_status == "failed":
+                return jsonify(
+                    {
+                        "error": "Tuma rejected the payment request. Check that the account is live and supports the full order amount, then retry."
+                    }
+                ), 502
+            return jsonify(
+                {
+                    "error": "Tuma returned a server error and the payment result is uncertain. Check Tuma before retrying."
+                }
+            ), 502
         response.raise_for_status()
         body = response.json()
         data = body.get("data", {}) if body.get("success") else {}
