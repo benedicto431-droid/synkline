@@ -183,10 +183,10 @@ function shell(content, options = {}) {
     <div class="page-shell">
       <header class="site-header">
         <div class="nav-inner">
-          <a class="brand" href="/" aria-label="Synkline Stores home">
+          <a class="brand" href="/" aria-label="Laptop Place Kenya home">
             <span class="brand-icon" aria-hidden="true">S</span>
             <img class="brand-logo" data-brand-logo alt="" aria-hidden="true" hidden />
-            <span>synkline<span class="brand-dot">.</span></span>
+            <span>Laptop Place Kenya<span class="brand-dot">.</span></span>
           </a>
           <nav class="nav-links" aria-label="Main navigation">
             <a href="/">Shop laptops</a>
@@ -211,10 +211,10 @@ function shell(content, options = {}) {
       <footer class="site-footer">
         <div class="wrap footer-inner">
           <div>
-            <a class="brand" href="/" aria-label="Synkline Stores home">
+            <a class="brand" href="/" aria-label="Laptop Place Kenya home">
               <span class="brand-icon" aria-hidden="true">S</span>
               <img class="brand-logo" data-brand-logo alt="" aria-hidden="true" hidden />
-              <span>synkline<span class="brand-dot">.</span></span>
+              <span>Laptop Place Kenya<span class="brand-dot">.</span></span>
             </a>
             <p class="footer-description">Straightforward laptop shopping, with the details you need and room to choose at your own pace.</p>
           </div>
@@ -222,7 +222,7 @@ function shell(content, options = {}) {
             <a href="/#compare">Compare</a><a href="/#guidance">Buying guide</a><a href="/admin">Store access</a>
           </nav>
           <p class="privacy-note">We record anonymous page-view counts to understand which parts of the shop are useful. No names, email addresses, device fingerprints, or IP addresses are stored for this analytics feature.</p>
-          <p class="copyright">© 2026 Synkline Stores · Clear specs. Confident choices.</p>
+          <p class="copyright">© 2026 Laptop Place Kenya · Clear specs. Confident choices.</p>
         </div>
       </footer>
     </div>`;
@@ -339,7 +339,7 @@ async function showHome() {
             <div class="hero-actions"><a class="button button-primary" href="#catalog">Explore the lineup <span aria-hidden="true">→</span></a><a class="button button-secondary" href="#compare">Compare models</a></div>
             <div class="hero-dots" role="group" aria-label="Showcase slides">${Array.from({ length: SHOWCASE_IMAGE_COUNT }, (_, index) => `<button class="hero-dot ${index === heroIndex % SHOWCASE_IMAGE_COUNT ? "active" : ""}" type="button" data-hero-dot="${index}" aria-label="Show laptop image ${index + 1} of ${SHOWCASE_IMAGE_COUNT}"></button>`).join("")}</div>
           </div>
-          <div class="hero-visual"><img class="hero-image" data-hero-image alt="Laptop ${heroIndex + 1} from the Synkline collection" /><span class="hero-caption" data-hero-caption>Laptop ${heroIndex + 1} / ${SHOWCASE_IMAGE_COUNT}</span></div>
+          <div class="hero-visual"><img class="hero-image" data-hero-image alt="Laptop ${heroIndex + 1} from the Laptop Place Kenya collection" /><span class="hero-caption" data-hero-caption>Laptop ${heroIndex + 1} / ${SHOWCASE_IMAGE_COUNT}</span></div>
         </section>
         ${quickCategories.length ? `<section class="wrap quick-choice" aria-labelledby="quick-choice-title">
           <div class="quick-choice-heading"><p class="eyebrow">Start with what fits</p><h2 id="quick-choice-title">What kind of laptop are you looking for?</h2><p>Choose a category to narrow the lineup. You can compare the details before you decide.</p></div>
@@ -418,7 +418,7 @@ async function showHome() {
     if (image) {
       image.classList.add("is-changing");
       loadShowcaseImage(image, heroIndex % SHOWCASE_IMAGE_COUNT, product?.images?.[0] || FALLBACK_IMAGE);
-      image.alt = `Laptop ${heroIndex % SHOWCASE_IMAGE_COUNT + 1} from the Synkline collection`;
+      image.alt = `Laptop ${heroIndex % SHOWCASE_IMAGE_COUNT + 1} from the Laptop Place Kenya collection`;
       window.setTimeout(() => image.classList.remove("is-changing"), 320);
     }
     const title = document.querySelector("[data-hero-title]");
@@ -748,7 +748,7 @@ function showAdminLogin(message, setupMessage = "", locked = false) {
   app.innerHTML = shell(`
     <main class="wrap admin-login-wrap">
       <section class="admin-login-card"><div class="admin-login-band"></div><div class="admin-login-body">
-        <p class="eyebrow">Synkline management</p><h1 class="panel-title">Store access.</h1>
+        <p class="eyebrow">Laptop Place Kenya management</p><h1 class="panel-title">Store access.</h1>
         <p class="panel-copy">Sign in to manage laptop listings, customer orders, storefront appearance, and anonymous visit totals.</p>
         ${notice}
         ${locked ? "" : `<form class="form-grid" data-admin-login>
@@ -820,7 +820,7 @@ async function drawAdmin(tab, editing = null, notice = "") {
         <div class="admin-title-row"><div><h2>${editing ? "Edit laptop" : "Add a laptop"}</h2><p class="panel-copy">Add clear details and at least one useful product photo.</p></div>${editing ? '<button type="button" class="button button-secondary button-small" data-cancel-edit>Cancel edit</button>' : ""}</div>
         <form class="editor-grid" data-product-form>
           <label class="form-label">Laptop name<input class="field" name="name" required maxlength="120" value="${escapeHtml(editing?.name || "")}" /></label>
-          <label class="form-label">Brand<input class="field" name="brand" required maxlength="80" value="${escapeHtml(editing?.brand || "Synkline Select")}" /></label>
+          <label class="form-label">Brand<input class="field" name="brand" required maxlength="80" value="${escapeHtml(editing?.brand || "Laptop Place Kenya Select")}" /></label>
           <label class="form-label">Category<input class="field" name="category" required maxlength="50" value="${escapeHtml(editing?.category || "")}" /></label>
           <label class="form-label">Price in KES<input class="field" name="price" type="number" min="0" step="1" required value="${escapeHtml(editing?.price ?? "")}" /></label>
           <label class="form-label">Available stock<input class="field" name="stock" type="number" min="0" step="1" required value="${escapeHtml(editing?.stock ?? 0)}" /></label>
