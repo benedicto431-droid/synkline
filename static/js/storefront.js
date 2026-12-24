@@ -1,8 +1,15 @@
 /* ============================================================
-   LaptopPlace Kenya — storefront SPA
-   Wires: product list, search, categories, detail page,
-          cart, checkout, M-Pesa, offline payment, admin,
-          anonymous visit tracking, Cohere assistant.
+   LaptopPlace Kenya — storefront SPA (full feature set)
+   Includes:
+   - Header with Compare tray (like Phone Place Kenya)
+   - Product compare page + AI comparison
+   - Slide-out cart drawer
+   - "We're Online" chat bubble
+   - Collapsible WhatsApp + TikTok widget
+   - AI assistant on product page
+   - Guest checkout, M-Pesa, offline payment
+   - Admin (products, orders, analytics, settings)
+   - Anonymous visit tracking
    ============================================================ */
 
 (() => {
@@ -13,6 +20,11 @@
   const CART_KEY = "synkline-cart";
   const VISITOR_KEY = "synkline-visitor";
   const LAST_ORDER_KEY = "synkline-last-order-reference";
+  const COMPARE_KEY = "synkline-compare";
+  const MAX_COMPARE = 4;
+
+  const WHATSAPP_NUMBER = "254799095244";
+  const TIKTOK_URL = "https://www.tiktok.com/@laptoplace";
 
   // ---------- Helpers ----------
   const escapeHtml = (value) =>
@@ -50,8 +62,6 @@
     setTimeout(() => el.remove(), 4000);
   };
 
-  const nowMoney = money;
-
   // ---------- State ----------
   const state = {
     route: "/",
@@ -62,19 +72,18 @@
     category: "",
     gridTitle: "This Week's Best-sellers",
     cart: loadCart(),
+    compare: loadCompare(),
     settings: { accentColor: "#2469c9", mpesaEnabled: false, offlinePaymentEnabled: true },
     visitorId: getOrCreateVisitorId(),
     selectedProduct: null,
     galleryIndex: 0,
     assistantMessages: [],
     assistantLoading: false,
-    // checkout
     checkoutSubmitting: false,
     orderResult: null,
     paymentStatus: null,
     paymentMessage: null,
     lastOrderReference: localStorage.getItem(LAST_ORDER_KEY) || "",
-    // admin
     adminSession: null,
     adminAuthed: false,
     adminTab: "products",
@@ -86,6 +95,11 @@
     adminLoading: false,
     adminEditing: null,
     adminUploading: false,
+    contactFabOpen: false,
+    cartDrawerOpen: false,
+    aiCompareLoading: false,
+    aiCompareOutput: "",
+    aiCompareError: "",
   };
 
   // ---------- Storage ----------
@@ -100,6 +114,18 @@
   }
   function saveCart() {
     localStorage.setItem(CART_KEY, JSON.stringify(state.cart));
+  }
+  function loadCompare() {
+    try {
+      const raw = localStorage.getItem(COMPARE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+  function saveCompare() {
+    localStorage.setItem(COMPARE_KEY, JSON.stringify(state.compare));
   }
   function getOrCreateVisitorId() {
     let id = localStorage.getItem(VISITOR_KEY);
@@ -121,9 +147,6 @@
   // ---------- Cart ops ----------
   function cartCount() {
     return state.cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-  }
-  function cartItemKey(productId) {
-    return String(productId);
   }
   function addToCart(productId, quantity = 1) {
     const product = state.products.find((p) => p.id === productId);
@@ -152,6 +175,32 @@
   function clearCart() {
     state.cart = [];
     saveCart();
+  }
+
+  // ---------- Compare ops ----------
+  function compareCount() {
+    return state.compare.length;
+  }
+  function isComparing(productId) {
+    return state.compare.includes(productId);
+  }
+  function toggleCompare(productId) {
+    if (isComparing(productId)) {
+      state.compare = state.compare.filter((id) => id !== productId);
+    } else {
+      if (state.compare.length >= MAX_COMPARE) {
+        toast(`You can compare up to ${MAX_COMPARE} laptops.`, "error");
+        return;
+      }
+      state.compare.push(productId);
+    }
+    saveCompare();
+    render();
+  }
+  function clearCompare() {
+    state.compare = [];
+    saveCompare();
+    render();
   }
 
   // ---------- API ----------
@@ -200,6 +249,8 @@
       loadProductDetail();
     } else if (path === "/checkout") {
       render();
+    } else if (path === "/compare") {
+      render();
     } else if (path === "/admin") {
       initAdmin();
     } else {
@@ -208,14 +259,14 @@
     }
   }
 
-  // ---------- Render: Shell ----------
+  // ---------- Render: Header ----------
   function renderTopbar() {
     return `
       <div class="ppk-topbar">
         <div class="container">
           <span>🚚 Free Countrywide Delivery on Any Laptop You Purchase</span>
           <div class="ppk-contact">
-            <a href="tel:+254759226354">📞 +254 759 226 354</a>
+            <a href="tel:+${WHATSAPP_NUMBER}">📞 +254 799 095 244</a>
             <a href="mailto:info@laptopplacekenya.co.ke">✉️ info@laptopplacekenya.co.ke</a>
           </div>
         </div>
@@ -228,44 +279,85 @@
     return `
       <header class="ppk-header">
         <div class="container">
-          <a class="ppk-logo" href="/" data-nav="/">
-            Laptop<span>Place</span> Kenya
-          </a>
-          <form class="ppk-search" id="search-form">
-            <input
-              type="search"
-              id="search-input"
-              placeholder="Search laptops, brands, specs…"
-              value="${escapeHtml(state.search)}"
-              aria-label="Search products"
-            />
-            <button type="submit">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5">
-                <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>
-              </svg>
-              Search
-            </button>
-          </form>
-          <div class="ppk-actions">
-            <a class="ppk-action" href="/checkout" data-nav="/checkout" aria-label="Cart">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/>
-                <line x1="3" y1="6" x2="21" y2="6"/>
-                <path d="M16 10a4 4 0 01-8 0"/>
-              </svg>
-              <span>Cart</span>
-              ${count > 0 ? `<span class="ppk-badge">${count}</span>` : ""}
+          <div class="ppk-header-row">
+            <a class="ppk-logo" href="/" data-nav="/">
+              Laptop<span>Place</span> Kenya
             </a>
-            <a class="ppk-action" href="/admin" data-nav="/admin" aria-label="Admin">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/>
-                <circle cx="12" cy="7" r="4"/>
-              </svg>
-              <span>Account</span>
-            </a>
+            <form class="ppk-search" id="search-form">
+              <input
+                type="search"
+                id="search-input"
+                placeholder="Search laptops, brands, specs…"
+                value="${escapeHtml(state.search)}"
+                aria-label="Search products"
+              />
+              <button type="submit">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5">
+                  <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>
+                </svg>
+                Search
+              </button>
+            </form>
+            <div class="ppk-actions">
+              <button class="ppk-action" id="open-cart-btn" aria-label="Cart">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/>
+                  <line x1="3" y1="6" x2="21" y2="6"/>
+                  <path d="M16 10a4 4 0 01-8 0"/>
+                </svg>
+                <span>Cart</span>
+                ${count > 0 ? `<span class="ppk-badge">${count}</span>` : ""}
+              </button>
+              <a class="ppk-action" href="/admin" data-nav="/admin" aria-label="Admin">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/>
+                  <circle cx="12" cy="7" r="4"/>
+                </svg>
+                <span>Account</span>
+              </a>
+            </div>
           </div>
+          ${renderCompareTray()}
         </div>
       </header>
+    `;
+  }
+
+  function renderCompareTray() {
+    const count = compareCount();
+    if (count === 0) {
+      return `
+        <div class="ppk-compare-tray">
+          <div class="container">
+            <span>Compare (<strong>0</strong>) — select laptops to compare side by side</span>
+          </div>
+        </div>
+      `;
+    }
+    const items = state.compare
+      .map((id) => state.products.find((p) => p.id === id))
+      .filter(Boolean);
+    return `
+      <div class="ppk-compare-tray">
+        <div class="container">
+          <span>Compare (<strong>${count}</strong>)</span>
+          <div class="ppk-compare-items">
+            ${items
+              .map(
+                (p) => `
+              <span class="ppk-compare-chip">
+                ${escapeHtml(p.name)}
+                <button type="button" data-compare-remove="${escapeHtml(p.id)}" aria-label="Remove from compare">×</button>
+              </span>`
+              )
+              .join("")}
+          </div>
+          <div class="ppk-compare-actions">
+            <button class="ppk-btn ppk-btn-sm" data-compare-clear>Clear</button>
+            <button class="ppk-btn ppk-btn-sm ppk-btn-primary" data-nav="/compare">Compare now</button>
+          </div>
+        </div>
+      </div>
     `;
   }
 
@@ -338,7 +430,13 @@
   function renderFilterbar() {
     const cats = ["", "Everyday", "Creator", "2-in-1", "Performance"];
     const active = (state.category || "").toLowerCase();
-    const labels = { "": "All Laptops", Everyday: "Everyday", Creator: "Creator", "2-in-1": "2-in-1", Performance: "Performance" };
+    const labels = {
+      "": "All Laptops",
+      Everyday: "Everyday",
+      Creator: "Creator",
+      "2-in-1": "2-in-1",
+      Performance: "Performance",
+    };
     const total = state.filteredProducts.length;
     return `
       <div class="ppk-filterbar">
@@ -370,6 +468,7 @@
         : product.stock <= 3
         ? `Only ${product.stock} left`
         : "In stock";
+    const comparing = isComparing(product.id);
     return `
       <a class="ppk-card" href="/product/${escapeHtml(product.id)}" data-nav="/product/${escapeHtml(
       product.id
@@ -378,11 +477,17 @@
           <img src="${escapeHtml(image)}" alt="${escapeHtml(product.name)}" loading="lazy" />
           ${product.featured ? `<span class="ppk-card-tag featured">Featured</span>` : ""}
           ${product.stock <= 0 ? `<span class="ppk-card-tag">Sold Out</span>` : ""}
+          <label class="ppk-card-compare" onclick="event.stopPropagation()">
+            <input type="checkbox" data-compare-toggle="${escapeHtml(product.id)}" ${
+      comparing ? "checked" : ""
+    } />
+            Compare
+          </label>
         </div>
         <div class="ppk-card-body">
           <span class="ppk-card-brand">${escapeHtml(product.brand)}</span>
           <span class="ppk-card-title">${escapeHtml(product.name)}</span>
-          <span class="ppk-card-price">${nowMoney(product.price)}</span>
+          <span class="ppk-card-price">${money(product.price)}</span>
           <span class="ppk-card-stock ${stockClass}">${stockText}</span>
         </div>
       </a>
@@ -407,6 +512,110 @@
     `;
   }
 
+  function renderWeonline() {
+    return `
+      <div class="ppk-weonline">
+        <div class="ppk-weonline-bubble">
+          <strong>We're Online! 🙋</strong>
+          Do you need help buying?
+          <a href="https://wa.me/${WHATSAPP_NUMBER}" target="_blank" rel="noopener">Chat with us →</a>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderContactFab() {
+    const open = state.contactFabOpen;
+    return `
+      <div class="ppk-contact-fab ${open ? "open" : ""}" id="contact-fab">
+        <div class="ppk-contact-fab-menu" id="contact-fab-menu">
+          <a class="ppk-contact-fab-link ppk-wa" href="https://wa.me/${WHATSAPP_NUMBER}" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">
+            <span class="ppk-fab-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
+              </svg>
+            </span>
+            Chat on WhatsApp
+          </a>
+          <a class="ppk-contact-fab-link ppk-tt" href="${TIKTOK_URL}" target="_blank" rel="noopener" aria-label="Follow on TikTok">
+            <span class="ppk-fab-icon">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M19.59 6.69a4.83 4.83 0 01-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 01-5.2 1.74 2.89 2.89 0 012.31-4.64 2.93 2.93 0 01.88.13V9.4a6.84 6.84 0 00-1-.05A6.33 6.33 0 005 20.1a6.34 6.34 0 0010.86-4.43v-7a8.16 8.16 0 004.77 1.52v-3.4a4.85 4.85 0 01-1-.1z"/>
+              </svg>
+            </span>
+            Follow on TikTok
+          </a>
+        </div>
+        <button class="ppk-contact-fab-toggle" id="contact-fab-toggle" type="button" aria-label="${
+          open ? "Close contact options" : "Open contact options"
+        }" aria-expanded="${open}" aria-controls="contact-fab-menu">
+          <svg class="ppk-icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/>
+          </svg>
+          <svg class="ppk-icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+    `;
+  }
+
+  function renderCartDrawer() {
+    const open = state.cartDrawerOpen;
+    const items = state.cart
+      .map((ci) => {
+        const p = state.products.find((x) => x.id === ci.productId);
+        return p ? { ...ci, product: p } : null;
+      })
+      .filter(Boolean);
+    const total = items.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
+    return `
+      <div class="ppk-drawer-backdrop ${open ? "open" : ""}" id="cart-backdrop"></div>
+      <aside class="ppk-drawer ${open ? "open" : ""}" id="cart-drawer" aria-hidden="${!open}">
+        <div class="ppk-drawer-head">
+          <h2>Your cart (${cartCount()})</h2>
+          <button class="ppk-drawer-close" id="close-cart-btn" aria-label="Close cart">×</button>
+        </div>
+        <div class="ppk-drawer-body">
+          ${
+            items.length
+              ? items
+                  .map(
+                    (i) => `
+              <div class="ppk-order-line">
+                <img src="${escapeHtml(safeImage(i.product.images?.[0]))}" alt="" />
+                <div>
+                  <h3>${escapeHtml(i.product.name)}</h3>
+                  <div class="ppk-order-meta">${escapeHtml(i.product.brand)} · Qty ${i.quantity}</div>
+                  <div class="ppk-order-meta">
+                    <button class="ppk-btn ppk-btn-sm" data-cart-dec="${escapeHtml(i.productId)}">−</button>
+                    <button class="ppk-btn ppk-btn-sm" data-cart-inc="${escapeHtml(i.productId)}">+</button>
+                    <button class="ppk-btn ppk-btn-sm ppk-btn-danger" data-cart-remove="${escapeHtml(
+                      i.productId
+                    )}">Remove</button>
+                  </div>
+                </div>
+                <div class="ppk-order-price">${money(i.product.price * i.quantity)}</div>
+              </div>
+            `
+                  )
+                  .join("")
+              : `<div class="ppk-drawer-empty">Your cart is empty.</div>`
+          }
+        </div>
+        <div class="ppk-drawer-foot">
+          <div class="ppk-order-total">
+            <span>Total</span>
+            <span>${money(total)}</span>
+          </div>
+          <button class="ppk-btn ppk-btn-primary ppk-btn-block" id="drawer-checkout-btn" ${
+            items.length ? "" : "disabled"
+          }>Checkout</button>
+        </div>
+      </aside>
+    `;
+  }
+
   function renderFooter() {
     return `
       <footer class="ppk-footer">
@@ -425,14 +634,14 @@
             </div>
             <div>
               <h4>Support</h4>
-              <a href="tel:+254759226354">Call Us</a>
+              <a href="tel:+${WHATSAPP_NUMBER}">Call Us</a>
               <a href="mailto:info@laptopplacekenya.co.ke">Email Us</a>
               <a href="/checkout" data-nav="/checkout">Checkout</a>
               <a href="/admin" data-nav="/admin">Admin</a>
             </div>
             <div>
               <h4>Contact</h4>
-              <a href="tel:+254759226354">📞 +254 759 226 354</a>
+              <a href="tel:+${WHATSAPP_NUMBER}">📞 +254 799 095 244</a>
               <a href="mailto:info@laptopplacekenya.co.ke">✉️ info@laptopplacekenya.co.ke</a>
               <p style="margin-top:6px;">Nairobi, Kenya</p>
             </div>
@@ -442,11 +651,9 @@
           </div>
         </div>
       </footer>
-      <a class="ppk-whatsapp" href="https://wa.me/254759226354" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">
-        <svg viewBox="0 0 24 24" fill="currentColor">
-          <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
-        </svg>
-      </a>
+      ${renderContactFab()}
+      ${renderWeonline()}
+      ${renderCartDrawer()}
     `;
   }
 
@@ -540,7 +747,7 @@
             <div class="ppk-stock-line">
               <span class="ppk-stock-dot ${stockClass}"></span> ${stockText}
             </div>
-            <div class="ppk-detail-price">${nowMoney(p.price)}</div>
+            <div class="ppk-detail-price">${money(p.price)}</div>
             <p class="ppk-detail-description">${escapeHtml(p.description)}</p>
             <div class="ppk-detail-actions">
               <div class="ppk-qty">
@@ -561,6 +768,12 @@
               }>
                 Buy now
               </button>
+              <label class="ppk-card-compare" style="position:static;">
+                <input type="checkbox" data-compare-toggle="${escapeHtml(p.id)}" ${
+      isComparing(p.id) ? "checked" : ""
+    } />
+                Add to compare
+              </label>
             </div>
             <div class="ppk-service-points">
               <span>🚚 Free delivery</span>
@@ -619,6 +832,112 @@
           }>${state.assistantLoading ? "…" : "Ask"}</button>
         </form>
       </div>
+    `;
+  }
+
+  // ---------- Render: Compare page ----------
+  function renderComparePage() {
+    const items = state.compare
+      .map((id) => state.products.find((p) => p.id === id))
+      .filter(Boolean);
+    if (!items.length) {
+      return `
+        ${renderTopbar()}${renderHeader()}${renderNav()}
+        <main class="container ppk-compare-page">
+          <div class="ppk-empty">
+            <h3>Nothing to compare yet</h3>
+            <p>Select laptops from the showroom to compare them side by side.</p>
+            <button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px;">Browse laptops</button>
+          </div>
+        </main>
+        ${renderFooter()}
+      `;
+    }
+
+    const specKeys = Array.from(
+      new Set(items.flatMap((p) => Object.keys(p.specs || {})))
+    );
+
+    return `
+      ${renderTopbar()}${renderHeader()}${renderNav()}
+      <main class="container ppk-compare-page">
+        <div class="ppk-section-head">
+          <h2>Compare laptops</h2>
+          <button class="ppk-btn ppk-btn-sm" data-compare-clear>Clear all</button>
+        </div>
+
+        <div class="ppk-compare-grid">
+          ${items
+            .map(
+              (p) => `
+            <div class="ppk-compare-card">
+              <img src="${escapeHtml(safeImage(p.images?.[0]))}" alt="${escapeHtml(p.name)}" />
+              <h3>${escapeHtml(p.name)}</h3>
+              <div class="ppk-compare-price">${money(p.price)}</div>
+              <div class="ppk-order-meta">${escapeHtml(p.brand)} · ${escapeHtml(p.category)}</div>
+              <button class="ppk-compare-remove" data-compare-remove="${escapeHtml(p.id)}">Remove</button>
+            </div>`
+            )
+            .join("")}
+        </div>
+
+        <div class="ppk-compare-table-wrap">
+          <table class="ppk-compare-table">
+            <thead>
+              <tr>
+                <th>Spec</th>
+                ${items.map((p) => `<th>${escapeHtml(p.name)}</th>`).join("")}
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>Price</th>
+                ${items.map((p) => `<td><strong>${money(p.price)}</strong></td>`).join("")}
+              </tr>
+              <tr>
+                <th>Stock</th>
+                ${items.map((p) => `<td>${p.stock > 0 ? `${p.stock} in stock` : "Out of stock"}</td>`).join("")}
+              </tr>
+              <tr>
+                <th>Category</th>
+                ${items.map((p) => `<td>${escapeHtml(p.category)}</td>`).join("")}
+              </tr>
+              ${specKeys
+                .map(
+                  (key) => `
+                <tr>
+                  <th>${escapeHtml(key)}</th>
+                  ${items
+                    .map((p) => `<td>${escapeHtml(p.specs?.[key] ?? "—")}</td>`)
+                    .join("")}
+                </tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="ppk-ai-compare">
+          <h2>🤖 AI comparison</h2>
+          <p>Let our AI summarise the differences and recommend the best fit for your needs.</p>
+          <button class="ppk-btn ppk-btn-primary" id="ai-compare-btn" ${
+            state.aiCompareLoading ? "disabled" : ""
+          }>
+            ${state.aiCompareLoading ? "Analysing…" : "Ask AI to compare"}
+          </button>
+          ${
+            state.aiCompareOutput
+              ? `<div class="ppk-ai-compare-output">${escapeHtml(state.aiCompareOutput)}</div>`
+              : ""
+          }
+          ${
+            state.aiCompareError
+              ? `<div class="ppk-ai-compare-output error">${escapeHtml(state.aiCompareError)}</div>`
+              : ""
+          }
+        </div>
+      </main>
+      ${renderFooter()}
     `;
   }
 
@@ -739,14 +1058,14 @@
                     )}">Remove</button>
                   </div>
                 </div>
-                <div class="ppk-order-price">${nowMoney(i.product.price * i.quantity)}</div>
+                <div class="ppk-order-price">${money(i.product.price * i.quantity)}</div>
               </div>
             `
               )
               .join("")}
             <div class="ppk-order-total">
               <span>Total</span>
-              <span>${nowMoney(total)}</span>
+              <span>${money(total)}</span>
             </div>
           </section>
         </div>
@@ -909,7 +1228,7 @@
                       </div>
                     </td>
                     <td>${escapeHtml(p.category)}</td>
-                    <td>${nowMoney(p.price)}</td>
+                    <td>${money(p.price)}</td>
                     <td>${p.stock}</td>
                     <td>${p.featured ? "Yes" : "No"}</td>
                     <td>
@@ -1027,7 +1346,7 @@
                       <div class="ppk-order-meta">${escapeHtml(o.email)}</div>
                     </td>
                     <td>${o.items.length} item${o.items.length === 1 ? "" : "s"}</td>
-                    <td>${nowMoney(o.total)}</td>
+                    <td>${money(o.total)}</td>
                     <td><span class="ppk-method-tag">${escapeHtml(o.paymentMethod)}</span></td>
                     <td>
                       <span class="ppk-status-pill ppk-status-${escapeHtml(
@@ -1108,6 +1427,8 @@
   function render() {
     if (state.route === "/checkout") {
       app.innerHTML = renderCheckout();
+    } else if (state.route === "/compare") {
+      app.innerHTML = renderComparePage();
     } else if (state.route.startsWith("/product/")) {
       app.innerHTML = renderDetail();
       loadSimilarProducts();
@@ -1219,10 +1540,66 @@
     document.addEventListener("click", handleGlobalClick);
     document.addEventListener("submit", handleGlobalSubmit);
     document.addEventListener("input", handleGlobalInput);
-    window.addEventListener("beforeunload", () => {});
+    document.addEventListener("change", handleGlobalChange);
+  }
+
+  function handleGlobalChange(e) {
+    const cmp = e.target.closest("[data-compare-toggle]");
+    if (cmp) {
+      e.stopPropagation();
+      toggleCompare(cmp.dataset.compareToggle);
+      return;
+    }
   }
 
   function handleGlobalClick(e) {
+    // Contact FAB
+    const fabToggle = e.target.closest("#contact-fab-toggle");
+    if (fabToggle) {
+      state.contactFabOpen = !state.contactFabOpen;
+      render();
+      return;
+    }
+    if (!e.target.closest("#contact-fab") && state.contactFabOpen) {
+      state.contactFabOpen = false;
+      render();
+      return;
+    }
+
+    // Cart drawer
+    if (e.target.closest("#open-cart-btn")) {
+      state.cartDrawerOpen = true;
+      render();
+      return;
+    }
+    if (e.target.closest("#close-cart-btn") || e.target.closest("#cart-backdrop")) {
+      state.cartDrawerOpen = false;
+      render();
+      return;
+    }
+    if (e.target.closest("#drawer-checkout-btn")) {
+      state.cartDrawerOpen = false;
+      navigate("/checkout");
+      return;
+    }
+
+    // Compare
+    const cmpRemove = e.target.closest("[data-compare-remove]");
+    if (cmpRemove) {
+      e.preventDefault();
+      toggleCompare(cmpRemove.dataset.compareRemove);
+      return;
+    }
+    if (e.target.closest("[data-compare-clear]")) {
+      e.preventDefault();
+      clearCompare();
+      return;
+    }
+    if (e.target.closest("#ai-compare-btn")) {
+      runAiCompare();
+      return;
+    }
+
     const nav = e.target.closest("[data-nav]");
     if (nav) {
       e.preventDefault();
@@ -1313,7 +1690,6 @@
       return;
     }
 
-    // Admin nav
     const adminTab = e.target.closest("[data-admin-tab]");
     if (adminTab) {
       state.adminTab = adminTab.dataset.adminTab;
@@ -1325,7 +1701,17 @@
       return;
     }
     if (e.target.closest("#admin-new-product-btn")) {
-      state.adminEditing = { name: "", brand: "", category: "", price: 0, stock: 0, description: "", images: [], specs: {}, featured: false };
+      state.adminEditing = {
+        name: "",
+        brand: "",
+        category: "",
+        price: 0,
+        stock: 0,
+        description: "",
+        images: [],
+        specs: {},
+        featured: false,
+      };
       render();
       return;
     }
@@ -1368,31 +1754,26 @@
       }
       return;
     }
-
     if (e.target.id === "checkout-form") {
       e.preventDefault();
       submitOrder(e.target);
       return;
     }
-
     if (e.target.id === "assistant-form") {
       e.preventDefault();
       askAssistant();
       return;
     }
-
     if (e.target.id === "admin-login-form") {
       e.preventDefault();
       adminLogin(e.target);
       return;
     }
-
     if (e.target.id === "product-editor-form") {
       e.preventDefault();
       saveProduct(e.target);
       return;
     }
-
     if (e.target.id === "admin-settings-form") {
       e.preventDefault();
       saveSettings(e.target);
@@ -1407,11 +1788,38 @@
         applyFilters();
         const grid = document.querySelector("#products");
         if (grid) {
-          const html = renderFilterbar() + renderProductGrid(state.filteredProducts, state.gridTitle);
+          const html =
+            renderFilterbar() + renderProductGrid(state.filteredProducts, state.gridTitle);
           grid.outerHTML = html;
         }
       }
     }
+  }
+
+  // ---------- AI Compare ----------
+  async function runAiCompare() {
+    const items = state.compare
+      .map((id) => state.products.find((p) => p.id === id))
+      .filter(Boolean);
+    if (!items.length) {
+      toast("Add at least one laptop to compare.", "error");
+      return;
+    }
+    state.aiCompareLoading = true;
+    state.aiCompareOutput = "";
+    state.aiCompareError = "";
+    render();
+    try {
+      const res = await api("/api/assistant/compare", {
+        method: "POST",
+        body: JSON.stringify({ productIds: items.map((p) => p.id) }),
+      });
+      state.aiCompareOutput = res.reply || "";
+    } catch (err) {
+      state.aiCompareError = err.message || "Could not compare right now.";
+    }
+    state.aiCompareLoading = false;
+    render();
   }
 
   // ---------- Checkout ----------
@@ -1659,7 +2067,6 @@
       state.adminEditing = null;
       toast("Product saved.", "success");
       await loadAdminTab();
-      // Refresh storefront products too
       try {
         state.products = await api("/api/products");
         applyFilters();
