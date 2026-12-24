@@ -495,6 +495,75 @@ def similar_products(product_id: str) -> Any:
     candidates.sort(key=score, reverse=True)
     return jsonify(candidates[:3])
 
+@app.post("/api/assistant/compare")
+def compare_products_with_ai() -> Any:
+    payload = request.get_json(silent=True) or {}
+    product_ids = payload.get("productIds")
+    if not isinstance(product_ids, list) or len(product_ids) < 2:
+        return jsonify({"error": "Select at least two laptops to compare."}), 400
+    if len(product_ids) > 4:
+        return jsonify({"error": "Compare up to four laptops at a time."}), 400
+
+    products = []
+    for pid in product_ids:
+        product = _get_product(str(pid))
+        if not product:
+            return jsonify({"error": "One of the selected laptops is no longer available."}), 404
+        products.append(product)
+
+    api_key = os.environ.get("COHERE_API_KEY")
+    if not api_key:
+        return jsonify({"error": "Cohere chat is not connected yet. Add COHERE_API_KEY in project secrets to enable it."}), 503
+
+    summary = []
+    for p in products:
+        summary.append(
+            {
+                "name": p["name"],
+                "brand": p["brand"],
+                "category": p["category"],
+                "price": p["price"],
+                "description": p["description"],
+                "specs": p["specs"],
+            }
+        )
+
+    system_message = (
+        "You are Synkline Stores' laptop specialist. Compare the supplied laptops and recommend "
+        "which one is best for different use cases (student, creator, business, gaming, everyday). "
+        "Be concise and practical. Only use the supplied data. Do not invent specs or prices. "
+        "Format the answer as short paragraphs or bullet points."
+    )
+    user_message = "Compare these laptops:\n" + json.dumps(summary, ensure_ascii=False, indent=2)
+
+    try:
+        response = requests.post(
+            "https://api.cohere.com/v2/chat",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": "command-a-03-2025",
+                "messages": [
+                    {"role": "system", "content": system_message},
+                    {"role": "user", "content": user_message},
+                ],
+            },
+            timeout=45,
+        )
+        response.raise_for_status()
+        result = response.json()
+        content = result.get("message", {}).get("content", [])
+        reply = " ".join(
+            part.get("text", "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        ).strip()
+        if not reply:
+            raise ValueError("Cohere returned no text")
+        return jsonify({"reply": reply})
+    except (requests.RequestException, ValueError):
+        app.logger.exception("Cohere comparison request failed")
+        return jsonify({"error": "The AI comparison could not be completed right now. Please try again."}), 502
+
 
 @app.post("/api/orders")
 def create_guest_order() -> Any:
