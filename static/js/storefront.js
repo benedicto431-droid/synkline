@@ -176,7 +176,31 @@
     }
     return id;
   }
-
+  function renderFilterbar() {
+    const cats = ["", "Everyday", "Creator", "2-in-1", "Performance"];
+    const active = (state.category || "").toLowerCase();
+    const labels = {
+      "": "All Laptops",
+      Everyday: "Everyday",
+      Creator: "Creator",
+      "2-in-1": "2-in-1",
+      Performance: "Performance",
+    };
+    const total = state.filteredProducts.length;
+    return `<div class="ppk-filterbar">
+      <div class="ppk-chips">${cats
+        .map((c) => {
+          const isActive = (c || "").toLowerCase() === active;
+          return `<button class="ppk-chip ${
+            isActive ? "active" : ""
+          }" data-category="${escapeHtml(c)}">${escapeHtml(labels[c])}</button>`;
+        })
+        .join("")}</div>
+      <div class="ppk-filter-meta">Showing <strong>${total}</strong> laptop${
+        total === 1 ? "" : "s"
+      }${state.search ? ` for “${escapeHtml(state.search)}”` : ""}</div>
+    </div>`;
+  }
   // ============================================================
   // CART
   // ============================================================
