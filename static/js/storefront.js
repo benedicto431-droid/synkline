@@ -566,7 +566,7 @@
   }
 
   function renderHome() {
-    return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${renderHeroCarousel()}${renderProductGrid(
+    ${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}
       state.filteredProducts,
       state.gridTitle
     )}</main>${renderFooter()}`;
