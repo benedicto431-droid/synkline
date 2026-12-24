@@ -672,24 +672,26 @@ def _payment_rate_limited() -> bool:
     return False
 
 
+# ---------- Tuma helpers (fixed) ----------
+
 def _tuma_access_token() -> str | None:
     email = os.environ.get("TUMA_EMAIL", "").strip()
     api_key = os.environ.get("TUMA_API_KEY", "").strip()
     if not email or not api_key:
         return None
     try:
-        response = requests.post(
+        r = requests.post(
             "https://api.tuma.co.ke/auth/token",
             json={"email": email, "api_key": api_key},
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             timeout=15,
         )
-        response.raise_for_status()
-        body = response.json()
+        r.raise_for_status()
+        body = r.json()
         token = body.get("data", {}).get("token") if body.get("success") else None
         return token if isinstance(token, str) and token else None
     except (requests.RequestException, ValueError, AttributeError):
-        app.logger.warning("Unable to authenticate with Tuma.")
+        app.logger.warning("Tuma auth failed.")
         return None
 
 
@@ -704,80 +706,19 @@ def _normalize_mpesa_phone(phone: str) -> str | None:
     return None
 
 
-def _query_tuma_payment(checkout_request_id: str) -> dict[str, str] | None:
-    token = _tuma_access_token()
-    if not token:
-        return None
-    try:
-        response = requests.get(
-            f"https://api.tuma.co.ke/payment/status/{checkout_request_id}",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-            timeout=15,
-        )
-        response.raise_for_status()
-        body = response.json()
-        data = body.get("data", {}) if body.get("success") else {}
-        if not isinstance(data, dict):
-            return None
-        status = str(data.get("status") or "").strip().lower()
-        result_code = str(data.get("result_code") or "").strip()
-        receipt = str(data.get("mpesa_receipt_number") or "").strip()
-        if result_code:
-            if result_code == "0":
-                return {"status": "paid", "receipt": receipt}
-            return {"status": "failed", "receipt": receipt}
-        if status in {"completed", "success", "successful"}:
-            return {"status": "paid", "receipt": receipt}
-        if status in {"failed", "cancelled", "canceled", "error", "unsuccessful"}:
-            return {"status": "failed", "receipt": receipt}
-        return {"status": "pending", "receipt": receipt}
-    except (requests.RequestException, ValueError, AttributeError):
-        app.logger.warning("Unable to check a Tuma payment status.")
-        return None
-
-
+# Tuma has NO documented status endpoint. We rely on the callback.
+# This helper only returns what the DB knows.
 def _refresh_order_payment(reference: str) -> dict[str, Any] | None:
     with get_db() as db:
         order = db.execute(
-            "SELECT reference, payment_status, payment_method, checkout_request_id, mpesa_receipt FROM orders WHERE reference = ?",
+            "SELECT reference, payment_status, payment_method, mpesa_receipt FROM orders WHERE reference = ?",
             (reference,),
         ).fetchone()
     if not order:
         return None
-    current_status = str(order["payment_status"] or "unpaid").lower()
-    checkout_id = order["checkout_request_id"]
-    if current_status == "paid" or not checkout_id:
-        return {
-            "paymentStatus": current_status,
-            "receipt": order["mpesa_receipt"],
-            "paymentMethod": order["payment_method"],
-        }
-
-    provider_status = _query_tuma_payment(checkout_id)
-    if provider_status:
-        updated_status = provider_status["status"]
-        with get_db() as db:
-            db.execute(
-                """
-                UPDATE orders
-                SET payment_status = ?, mpesa_receipt = ?, payment_updated_at = ?
-                WHERE reference = ?
-                """,
-                (
-                    updated_status,
-                    provider_status.get("receipt") or order["mpesa_receipt"],
-                    datetime.now(timezone.utc).isoformat(),
-                    reference,
-                ),
-            )
-        current_status = updated_status
     return {
-        "paymentStatus": current_status,
-        "receipt": provider_status.get("receipt") if provider_status else order["mpesa_receipt"],
+        "paymentStatus": str(order["payment_status"] or "unpaid").lower(),
+        "receipt": order["mpesa_receipt"],
         "paymentMethod": order["payment_method"],
     }
 
@@ -785,18 +726,16 @@ def _refresh_order_payment(reference: str) -> dict[str, Any] | None:
 @app.post("/api/payments/mpesa")
 def initiate_mpesa_payment() -> Any:
     if _payment_rate_limited():
-        return jsonify({"error": "Too many payment attempts. Please wait a minute and try again."}), 429
+        return jsonify({"error": "Too many attempts. Wait a minute."}), 429
+
     payload = request.get_json(silent=True) or {}
     reference = str(payload.get("reference", "")).strip().upper()
     if not re.fullmatch(r"SK-[A-F0-9]{12}", reference):
-        return jsonify({"error": "Enter a valid order reference."}), 400
+        return jsonify({"error": "Invalid order reference."}), 400
 
     with get_db() as db:
         order = db.execute(
-            """
-            SELECT reference, phone, total, payment_status, payment_method, checkout_request_id, payment_updated_at
-            FROM orders WHERE reference = ?
-            """,
+            "SELECT reference, phone, total, payment_status, payment_method, checkout_request_id, payment_updated_at FROM orders WHERE reference = ?",
             (reference,),
         ).fetchone()
     if not order:
@@ -804,199 +743,143 @@ def initiate_mpesa_payment() -> Any:
     if order["payment_method"] != "mpesa":
         return jsonify({"error": "This order is set up for offline payment."}), 409
     if str(order["payment_status"]).lower() == "paid":
-        return jsonify({"paymentStatus": "paid", "message": "This order is already paid."})
+        return jsonify({"paymentStatus": "paid", "message": "Already paid."})
 
-    payment_status = str(order["payment_status"] or "unpaid").lower()
-    if payment_status == "unknown":
-        return jsonify(
-            {
-                "error": "The previous payment request has an uncertain result. Check your phone or contact the store before retrying."
-            }
-        ), 409
-    if payment_status == "starting" and order["payment_updated_at"]:
+    ps = str(order["payment_status"] or "unpaid").lower()
+    if ps == "unknown":
+        return jsonify({"error": "Previous request uncertain. Check your phone before retrying."}), 409
+    if ps == "starting" and order["payment_updated_at"]:
         try:
-            started_at = datetime.fromisoformat(order["payment_updated_at"])
-            if datetime.now(timezone.utc) - started_at < timedelta(minutes=2):
-                return jsonify(
-                    {
-                        "paymentStatus": "starting",
-                        "message": "Your M-Pesa request is being prepared. Please wait a moment.",
-                    }
-                )
+            started = datetime.fromisoformat(order["payment_updated_at"])
+            if datetime.now(timezone.utc) - started < timedelta(minutes=2):
+                return jsonify({"paymentStatus": "starting", "message": "Prompt is being prepared. Wait a moment."})
             with get_db() as db:
                 db.execute(
-                    """
-                    UPDATE orders SET payment_status = 'unknown', payment_updated_at = ?
-                    WHERE reference = ? AND payment_status = 'starting' AND payment_updated_at = ?
-                    """,
-                    (datetime.now(timezone.utc).isoformat(), reference, order["payment_updated_at"]),
+                    "UPDATE orders SET payment_status = 'unknown', payment_updated_at = ? WHERE reference = ? AND payment_status = 'starting'",
+                    (datetime.now(timezone.utc).isoformat(), reference),
                 )
-            return jsonify(
-                {
-                    "error": "The previous payment request stopped before its result was saved. Check your phone or contact the store before retrying."
-                }
-            ), 409
+            return jsonify({"error": "Previous request stopped before result was saved. Check your phone."}), 409
         except ValueError:
             pass
 
-    if order["checkout_request_id"]:
-        refreshed = _refresh_order_payment(reference)
-        if refreshed and refreshed["paymentStatus"] == "paid":
-            return jsonify({"paymentStatus": "paid", "message": "Payment confirmed."})
-        if refreshed and refreshed["paymentStatus"] == "pending":
-            return jsonify(
-                {
-                    "paymentStatus": "pending",
-                    "message": "Check your phone and complete the M-Pesa prompt already sent.",
-                }
-            )
-
     if not os.environ.get("TUMA_EMAIL", "").strip() or not os.environ.get("TUMA_API_KEY", "").strip():
-        return jsonify(
-            {
-                "error": "M-Pesa is not configured yet. The store owner must add TUMA_EMAIL and TUMA_API_KEY in project Secrets."
-            }
-        ), 503
+        return jsonify({"error": "M-Pesa not configured. Add TUMA_EMAIL and TUMA_API_KEY."}), 503
 
     phone = _normalize_mpesa_phone(str(order["phone"] or ""))
     if not phone:
-        return jsonify({"error": "The phone number on this order is not a valid Kenyan M-Pesa number."}), 400
+        return jsonify({"error": "Invalid Kenyan M-Pesa number on this order."}), 400
+
     try:
         amount = int(round(float(order["total"])))
     except (TypeError, ValueError):
-        return jsonify({"error": "The order total is invalid. Contact the store before paying."}), 400
+        return jsonify({"error": "Invalid order total."}), 400
     if amount < 1:
-        return jsonify({"error": "The order total must be at least KES 1."}), 400
+        return jsonify({"error": "Total must be at least KES 1."}), 400
 
+    # Claim the order atomically
     now = datetime.now(timezone.utc).isoformat()
     with get_db() as db:
         claim = db.execute(
-            """
-            UPDATE orders
-            SET payment_status = 'starting', checkout_request_id = NULL,
-                merchant_request_id = NULL, payment_updated_at = ?
-            WHERE reference = ? AND payment_status IN ('unpaid', 'failed')
-            """,
+            "UPDATE orders SET payment_status = 'starting', checkout_request_id = NULL, merchant_request_id = NULL, payment_updated_at = ? WHERE reference = ? AND payment_status IN ('unpaid', 'failed')",
             (now, reference),
         )
     if claim.rowcount != 1:
-        return jsonify(
-            {
-                "error": "A payment request is already being processed. Check payment status before trying again."
-            }
-        ), 409
+        return jsonify({"error": "A payment is already being processed. Check status before retrying."}), 409
 
     token = _tuma_access_token()
     if not token:
         with get_db() as db:
-            db.execute(
-                "UPDATE orders SET payment_status = 'failed', payment_updated_at = ? WHERE reference = ?",
-                (datetime.now(timezone.utc).isoformat(), reference),
-            )
-        return jsonify({"error": "M-Pesa could not be reached. Please try again shortly."}), 502
+            db.execute("UPDATE orders SET payment_status = 'failed', payment_updated_at = ? WHERE reference = ?", (datetime.now(timezone.utc).isoformat(), reference))
+        return jsonify({"error": "M-Pesa could not be reached. Try again."}), 502
 
-    callback_url = os.environ.get("TUMA_CALLBACK_URL", "").strip() or (
-        request.url_root.rstrip("/") + "/api/tuma/callback"
-    )
+    callback_url = os.environ.get("TUMA_CALLBACK_URL", "").strip() or (request.url_root.rstrip("/") + "/api/tuma/callback")
+
     try:
-        response = requests.post(
+        r = requests.post(
             "https://api.tuma.co.ke/payment/stk-push",
-            json={
-                "amount": amount,
-                "phone": phone,
-                "callback_url": callback_url,
-                "description": f"Synkline laptop order {reference}",
-            },
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-            timeout=20,
+            json={"amount": amount, "phone": phone, "callback_url": callback_url, "description": f"Laptop order {reference}"},
+            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"},
+            timeout=25,
         )
-        if response.status_code >= 400:
-            status_code = int(response.status_code)
-            payment_status = "unknown" if status_code == 408 or status_code >= 500 else "failed"
+        if r.status_code >= 400:
+            sc = int(r.status_code)
+            new_ps = "unknown" if sc == 408 or sc >= 500 else "failed"
             with get_db() as db:
-                db.execute(
-                    "UPDATE orders SET payment_status = ?, payment_updated_at = ? WHERE reference = ?",
-                    (payment_status, datetime.now(timezone.utc).isoformat(), reference),
-                )
-            app.logger.warning(
-                "Tuma STK endpoint returned HTTP %s; payment status set to %s.",
-                status_code,
-                payment_status,
-            )
-            if payment_status == "failed":
-                return jsonify(
-                    {
-                        "error": "Tuma rejected the payment request. Check that the account is live and supports the full order amount, then retry."
-                    }
-                ), 502
-            return jsonify(
-                {
-                    "error": "Tuma returned a server error and the payment result is uncertain. Check Tuma before retrying."
-                }
-            ), 502
-        response.raise_for_status()
-        body = response.json()
+                db.execute("UPDATE orders SET payment_status = ?, payment_updated_at = ? WHERE reference = ?", (new_ps, datetime.now(timezone.utc).isoformat(), reference))
+            app.logger.warning("Tuma STK HTTP %s -> %s", sc, new_ps)
+            if new_ps == "failed":
+                return jsonify({"error": "Tuma rejected the payment request. Retry."}), 502
+            return jsonify({"error": "Tuma server error. Result uncertain — check your phone before retrying."}), 502
+
+        r.raise_for_status()
+        body = r.json()
         data = body.get("data", {}) if body.get("success") else {}
         checkout_id = data.get("checkout_request_id") if isinstance(data, dict) else None
         merchant_id = data.get("merchant_request_id") if isinstance(data, dict) else None
+
         if not checkout_id:
             with get_db() as db:
-                db.execute(
-                    "UPDATE orders SET payment_status = 'failed', payment_updated_at = ? WHERE reference = ?",
-                    (datetime.now(timezone.utc).isoformat(), reference),
-                )
-            return jsonify({"error": "M-Pesa could not start this payment. Please try again."}), 502
+                db.execute("UPDATE orders SET payment_status = 'failed', payment_updated_at = ? WHERE reference = ?", (datetime.now(timezone.utc).isoformat(), reference))
+            return jsonify({"error": "M-Pesa did not start. Try again."}), 502
+
     except requests.Timeout:
         with get_db() as db:
-            db.execute(
-                "UPDATE orders SET payment_status = 'unknown', payment_updated_at = ? WHERE reference = ?",
-                (datetime.now(timezone.utc).isoformat(), reference),
-            )
-        return jsonify(
-            {
-                "error": "We could not confirm whether the payment prompt was sent. Check your phone before trying again to avoid a duplicate charge."
-            }
-        ), 504
+            db.execute("UPDATE orders SET payment_status = 'unknown', payment_updated_at = ? WHERE reference = ?", (datetime.now(timezone.utc).isoformat(), reference))
+        return jsonify({"error": "Could not confirm if prompt was sent. Check your phone before retrying."}), 504
     except (requests.RequestException, ValueError, AttributeError):
         with get_db() as db:
-            db.execute(
-                "UPDATE orders SET payment_status = 'unknown', payment_updated_at = ? WHERE reference = ?",
-                (datetime.now(timezone.utc).isoformat(), reference),
-            )
-        app.logger.warning("Tuma did not return a confirmed STK-push response.")
-        return jsonify(
-            {
-                "error": "We could not confirm whether the payment prompt was sent. Check your phone before trying again to avoid a duplicate charge."
-            }
-        ), 502
+            db.execute("UPDATE orders SET payment_status = 'unknown', payment_updated_at = ? WHERE reference = ?", (datetime.now(timezone.utc).isoformat(), reference))
+        return jsonify({"error": "Could not confirm if prompt was sent. Check your phone before retrying."}), 502
 
     with get_db() as db:
         db.execute(
-            """
-            UPDATE orders
-            SET payment_status = 'pending', checkout_request_id = ?, merchant_request_id = ?,
-                payment_updated_at = ?
-            WHERE reference = ?
-            """,
+            "UPDATE orders SET payment_status = 'pending', checkout_request_id = ?, merchant_request_id = ?, payment_updated_at = ? WHERE reference = ?",
             (str(checkout_id), str(merchant_id or ""), datetime.now(timezone.utc).isoformat(), reference),
         )
-    return jsonify(
-        {
-            "paymentStatus": "pending",
-            "message": "M-Pesa prompt sent. Check your phone and approve the payment.",
-        }
-    )
+
+    return jsonify({"paymentStatus": "pending", "message": "M-Pesa prompt sent. Approve on your phone."})
+
+
+@app.post("/api/tuma/callback")
+def tuma_payment_callback() -> Any:
+    """Tuma callback is the ONLY source of truth for payment success."""
+    payload = request.get_json(silent=True) or {}
+    checkout_id = str(payload.get("checkout_request_id") or "").strip()
+    result_code = str(payload.get("result_code") or "").strip()
+    status = str(payload.get("status") or "").lower().strip()
+    receipt = str(payload.get("mpesa_receipt_number") or "").strip()
+
+    if not checkout_id:
+        return jsonify({"ResultCode": 0, "ResultDesc": "Success"})
+
+    with get_db() as db:
+        order = db.execute("SELECT reference FROM orders WHERE checkout_request_id = ?", (checkout_id,)).fetchone()
+    if not order:
+        return jsonify({"ResultCode": 0, "ResultDesc": "Success"})
+
+    ref = order["reference"]
+    is_success = result_code == "0" or status in ("completed", "success", "successful")
+
+    with get_db() as db:
+        if is_success:
+            db.execute(
+                "UPDATE orders SET payment_status = 'paid', mpesa_receipt = ?, payment_updated_at = ? WHERE reference = ?",
+                (receipt, datetime.now(timezone.utc).isoformat(), ref),
+            )
+        else:
+            db.execute(
+                "UPDATE orders SET payment_status = 'failed', payment_updated_at = ? WHERE reference = ?",
+                (datetime.now(timezone.utc).isoformat(), ref),
+            )
+
+    return jsonify({"ResultCode": 0, "ResultDesc": "Success"})
 
 
 @app.get("/api/orders/<reference>/payment")
 def get_order_payment_status(reference: str) -> Any:
     reference = reference.strip().upper()
     if not re.fullmatch(r"SK-[A-F0-9]{12}", reference):
-        return jsonify({"error": "Enter a valid order reference."}), 400
+        return jsonify({"error": "Invalid reference."}), 400
     refreshed = _refresh_order_payment(reference)
     if not refreshed:
         return jsonify({"error": "Order not found."}), 404
