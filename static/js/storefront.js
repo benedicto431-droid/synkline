@@ -1,1024 +1,1719 @@
-const app = document.querySelector("#app");
-const FALLBACK_IMAGE = "/images/laptop-silver.jpg";
-const CART_KEY = "synkline-cart";
-const VISITOR_KEY = "synkline-visitor";
-const LAST_ORDER_KEY = "synkline-last-order-reference";
-const SHOWCASE_IMAGE_COUNT = 10;
-let accentColor = "#2469c9";
-let brandLogoPath = "";
-let brandLogoChecked = false;
-let brandLogoChecking = false;
+/* ============================================================
+   LaptopPlace Kenya — storefront SPA
+   Wires: product list, search, categories, detail page,
+          cart, checkout, M-Pesa, offline payment, admin,
+          anonymous visit tracking, Cohere assistant.
+   ============================================================ */
 
-const escapeHtml = (value) =>
-  String(value ?? "").replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  })[char]);
+(() => {
+  "use strict";
 
-const money = (value) =>
-  new Intl.NumberFormat("en-KE", {
-    style: "currency",
-    currency: "KES",
-    maximumFractionDigits: 0,
-  }).format(Number(value || 0));
+  const app = document.querySelector("#app");
+  const FALLBACK_IMAGE = "/images/laptop-silver.jpg";
+  const CART_KEY = "synkline-cart";
+  const VISITOR_KEY = "synkline-visitor";
+  const LAST_ORDER_KEY = "synkline-last-order-reference";
 
-function safeImage(value) {
-  const image = String(value || "");
-  return image.startsWith("/images/") || image.startsWith("/uploads/") || image.startsWith("https://")
-    ? image
-    : FALLBACK_IMAGE;
-}
+  // ---------- Helpers ----------
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }[ch]));
 
-function readCart() {
-  try {
-    const cart = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
-    return Array.isArray(cart)
-      ? cart.filter((item) => item && typeof item.productId === "string" && Number(item.quantity) > 0)
-      : [];
-  } catch {
-    return [];
-  }
-}
+  const money = (value) =>
+    new Intl.NumberFormat("en-KE", {
+      style: "currency",
+      currency: "KES",
+      maximumFractionDigits: 0,
+    }).format(Number(value || 0));
 
-function saveCart(cart) {
-  localStorage.setItem(CART_KEY, JSON.stringify(cart));
-  document.querySelectorAll("[data-cart-count]").forEach((node) => {
-    const count = cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-    node.textContent = String(count);
-    node.hidden = count === 0;
-  });
-}
-
-async function api(url, options = {}) {
-  const headers = new Headers(options.headers || {});
-  let body = options.body;
-  if (body && !(body instanceof FormData) && typeof body !== "string") {
-    headers.set("Content-Type", "application/json");
-    body = JSON.stringify(body);
-  }
-  const response = await fetch(url, {
-    ...options,
-    headers,
-    body,
-    credentials: "same-origin",
-  });
-  if (response.status === 204) return null;
-  const contentType = response.headers.get("content-type") || "";
-  const result = contentType.includes("application/json")
-    ? await response.json()
-    : { error: await response.text() };
-  if (!response.ok) {
-    const error = new Error(result.error || `Request failed (${response.status}).`);
-    error.status = response.status;
-    throw error;
-  }
-  return result;
-}
-
-function toast(message) {
-  document.querySelector(".toast")?.remove();
-  const element = document.createElement("div");
-  element.className = "toast";
-  element.setAttribute("role", "status");
-  element.textContent = message;
-  document.body.append(element);
-  window.setTimeout(() => element.remove(), 3200);
-}
-
-function reportImageFailures() {
-  document.querySelectorAll("img[data-fallback]").forEach((image) => {
-    image.addEventListener("error", () => {
-      if (image.dataset.fallbackApplied !== "true") {
-        image.dataset.fallbackApplied = "true";
-        image.src = FALLBACK_IMAGE;
-      }
-    }, { once: true });
-  });
-}
-
-function loadBrandLogos() {
-  const applyLogo = (image) => {
-    const fallback = image.parentElement?.querySelector(".brand-icon");
-    image.onload = () => {
-      image.hidden = false;
-      if (fallback) fallback.hidden = true;
-    };
-    image.src = brandLogoPath;
+  const safeImage = (value) => {
+    const image = String(value || "");
+    return image.startsWith("/images/") ||
+      image.startsWith("/uploads/") ||
+      image.startsWith("https://")
+      ? image
+      : FALLBACK_IMAGE;
   };
-  const images = [...document.querySelectorAll("[data-brand-logo]")];
-  if (!images.length) return;
-  if (brandLogoPath) {
-    images.forEach(applyLogo);
-    return;
-  }
-  if (brandLogoChecked || brandLogoChecking) return;
 
-  brandLogoChecking = true;
-  const candidates = [
-    "/static/images/logo.png",
-    "/static/images/logo.svg",
-    "/static/images/logo.webp",
-    "/static/images/logo.jpg",
-    "/static/images/logo.jpeg",
-  ];
-  let candidateIndex = 0;
-  const probe = new Image();
-  const tryNext = () => {
-    if (candidateIndex >= candidates.length) {
-      brandLogoChecking = false;
-      brandLogoChecked = true;
-      return;
+  const toast = (message, kind = "info") => {
+    const existing = document.querySelector(".ppk-toast");
+    if (existing) existing.remove();
+    const el = document.createElement("div");
+    el.className = `ppk-toast ${kind}`;
+    el.textContent = message;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 4000);
+  };
+
+  const nowMoney = money;
+
+  // ---------- State ----------
+  const state = {
+    route: "/",
+    productId: null,
+    products: [],
+    filteredProducts: [],
+    search: "",
+    category: "",
+    gridTitle: "This Week's Best-sellers",
+    cart: loadCart(),
+    settings: { accentColor: "#2469c9", mpesaEnabled: false, offlinePaymentEnabled: true },
+    visitorId: getOrCreateVisitorId(),
+    selectedProduct: null,
+    galleryIndex: 0,
+    assistantMessages: [],
+    assistantLoading: false,
+    // checkout
+    checkoutSubmitting: false,
+    orderResult: null,
+    paymentStatus: null,
+    paymentMessage: null,
+    lastOrderReference: localStorage.getItem(LAST_ORDER_KEY) || "",
+    // admin
+    adminSession: null,
+    adminAuthed: false,
+    adminTab: "products",
+    adminProducts: [],
+    adminOrders: [],
+    adminAnalytics: null,
+    adminSettings: null,
+    adminLoginError: "",
+    adminLoading: false,
+    adminEditing: null,
+    adminUploading: false,
+  };
+
+  // ---------- Storage ----------
+  function loadCart() {
+    try {
+      const raw = localStorage.getItem(CART_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
     }
-    probe.src = candidates[candidateIndex++];
-  };
-  probe.onload = () => {
-    brandLogoPath = probe.src;
-    brandLogoChecking = false;
-    brandLogoChecked = true;
-    document.querySelectorAll("[data-brand-logo]").forEach(applyLogo);
-  };
-  probe.onerror = tryNext;
-  tryNext();
-}
-
-function loadShowcaseImage(image, index, fallback) {
-  const number = index + 1;
-  image.onerror = () => {
-    image.onerror = null;
-    image.src = safeImage(fallback || FALLBACK_IMAGE);
-  };
-  image.src = `/static/images/laptop${number}.jpg`;
-}
-
-function getVisitorId() {
-  try {
+  }
+  function saveCart() {
+    localStorage.setItem(CART_KEY, JSON.stringify(state.cart));
+  }
+  function getOrCreateVisitorId() {
     let id = localStorage.getItem(VISITOR_KEY);
-    if (!id) {
-      id = window.crypto?.randomUUID
-        ? window.crypto.randomUUID()
-        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    if (!id || id.length < 16) {
+      id = (crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(
+        /-/g,
+        ""
+      );
       localStorage.setItem(VISITOR_KEY, id);
     }
     return id;
-  } catch {
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
   }
-}
+  function setOrderReference(ref) {
+    state.lastOrderReference = ref || "";
+    if (ref) localStorage.setItem(LAST_ORDER_KEY, ref);
+    else localStorage.removeItem(LAST_ORDER_KEY);
+  }
 
-function trackCurrentPage() {
-  api("/api/track", {
-    method: "POST",
-    body: { visitorId: getVisitorId(), path: window.location.pathname },
-  }).catch(() => {});
-}
+  // ---------- Cart ops ----------
+  function cartCount() {
+    return state.cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+  }
+  function cartItemKey(productId) {
+    return String(productId);
+  }
+  function addToCart(productId, quantity = 1) {
+    const product = state.products.find((p) => p.id === productId);
+    if (!product) return;
+    const existing = state.cart.find((i) => i.productId === productId);
+    if (existing) existing.quantity += quantity;
+    else state.cart.push({ productId, quantity });
+    saveCart();
+    render();
+    toast("Added to cart", "success");
+  }
+  function updateCartQty(productId, quantity) {
+    const q = Math.max(0, Number(quantity) || 0);
+    const item = state.cart.find((i) => i.productId === productId);
+    if (!item) return;
+    if (q === 0) state.cart = state.cart.filter((i) => i.productId !== productId);
+    else item.quantity = q;
+    saveCart();
+    render();
+  }
+  function removeFromCart(productId) {
+    state.cart = state.cart.filter((i) => i.productId !== productId);
+    saveCart();
+    render();
+  }
+  function clearCart() {
+    state.cart = [];
+    saveCart();
+  }
 
-function shell(content, options = {}) {
-  const count = readCart().reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-  const adminPage = options.admin === true;
-  return `
-    <div class="topline">A good machine changes your everyday. Find yours.</div>
-    <div class="page-shell">
-      <header class="site-header">
-        <div class="nav-inner">
-          <a class="brand" href="/" aria-label="Laptop Place Kenya home">
-            <span class="brand-icon" aria-hidden="true">S</span>
-            <img class="brand-logo" data-brand-logo alt="" aria-hidden="true" hidden />
-            <span>Laptop Place Kenya<span class="brand-dot">.</span></span>
-          </a>
-          <nav class="nav-links" aria-label="Main navigation">
-            <a href="/">Shop laptops</a>
-            <a href="/#compare">Compare</a>
-            <a href="/#guidance">Buying guide</a>
-          </nav>
-          <div class="nav-actions">
-            ${adminPage ? '<a class="button button-secondary button-small" href="/">Back to shop</a>' : ""}
-            <a class="bag-link" href="/checkout" aria-label="Your bag, ${count} items">
-              <span>Your bag</span><span class="bag-count" data-cart-count ${count === 0 ? "hidden" : ""}>${count}</span>
-            </a>
-            <button class="icon-button menu-toggle" type="button" data-menu-toggle aria-label="Open navigation">Menu</button>
+  // ---------- API ----------
+  async function api(path, options = {}) {
+    const res = await fetch(path, {
+      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+        ...(options.headers || {}),
+      },
+      ...options,
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      /* ignore */
+    }
+    if (!res.ok) {
+      const message = (body && (body.error || body.message)) || `Request failed (${res.status})`;
+      const err = new Error(message);
+      err.status = res.status;
+      err.body = body;
+      throw err;
+    }
+    return body;
+  }
+
+  // ---------- Navigation ----------
+  function navigate(path) {
+    history.pushState({}, "", path);
+    state.route = path;
+    handleRoute();
+  }
+  window.addEventListener("popstate", () => {
+    state.route = location.pathname;
+    handleRoute();
+  });
+
+  function handleRoute() {
+    const path = state.route;
+    if (path.startsWith("/product/")) {
+      state.productId = decodeURIComponent(path.slice("/product/".length));
+      loadProductDetail();
+    } else if (path === "/checkout") {
+      render();
+    } else if (path === "/admin") {
+      initAdmin();
+    } else {
+      state.productId = null;
+      render();
+    }
+  }
+
+  // ---------- Render: Shell ----------
+  function renderTopbar() {
+    return `
+      <div class="ppk-topbar">
+        <div class="container">
+          <span>🚚 Free Countrywide Delivery on Any Laptop You Purchase</span>
+          <div class="ppk-contact">
+            <a href="tel:+254759226354">📞 +254 759 226 354</a>
+            <a href="mailto:info@laptopplacekenya.co.ke">✉️ info@laptopplacekenya.co.ke</a>
           </div>
         </div>
-        <nav class="mobile-links" data-mobile-links aria-label="Mobile navigation">
-          <a href="/">Shop laptops</a>
-          <a href="/#compare">Compare models</a>
-          <a href="/#guidance">Buying guide</a>
-        </nav>
-      </header>
-      ${content}
-      <footer class="site-footer">
-        <div class="wrap footer-inner">
-          <div>
-            <a class="brand" href="/" aria-label="Laptop Place Kenya home">
-              <span class="brand-icon" aria-hidden="true">S</span>
-              <img class="brand-logo" data-brand-logo alt="" aria-hidden="true" hidden />
-              <span>Laptop Place Kenya<span class="brand-dot">.</span></span>
+      </div>
+    `;
+  }
+
+  function renderHeader() {
+    const count = cartCount();
+    return `
+      <header class="ppk-header">
+        <div class="container">
+          <a class="ppk-logo" href="/" data-nav="/">
+            Laptop<span>Place</span> Kenya
+          </a>
+          <form class="ppk-search" id="search-form">
+            <input
+              type="search"
+              id="search-input"
+              placeholder="Search laptops, brands, specs…"
+              value="${escapeHtml(state.search)}"
+              aria-label="Search products"
+            />
+            <button type="submit">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5">
+                <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>
+              </svg>
+              Search
+            </button>
+          </form>
+          <div class="ppk-actions">
+            <a class="ppk-action" href="/checkout" data-nav="/checkout" aria-label="Cart">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/>
+                <line x1="3" y1="6" x2="21" y2="6"/>
+                <path d="M16 10a4 4 0 01-8 0"/>
+              </svg>
+              <span>Cart</span>
+              ${count > 0 ? `<span class="ppk-badge">${count}</span>` : ""}
             </a>
-            <p class="footer-description">Straightforward laptop shopping, with the details you need and room to choose at your own pace.</p>
+            <a class="ppk-action" href="/admin" data-nav="/admin" aria-label="Admin">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/>
+                <circle cx="12" cy="7" r="4"/>
+              </svg>
+              <span>Account</span>
+            </a>
           </div>
-          <nav class="footer-links" aria-label="Footer navigation">
-            <a href="/#compare">Compare</a><a href="/#guidance">Buying guide</a><a href="/admin">Store access</a>
-          </nav>
-          <p class="privacy-note">We record anonymous page-view counts to understand which parts of the shop are useful. No names, email addresses, device fingerprints, or IP addresses are stored for this analytics feature.</p>
-          <p class="copyright">© 2026 Laptop Place Kenya · Clear specs. Confident choices.</p>
+        </div>
+      </header>
+    `;
+  }
+
+  function renderNav() {
+    const cats = ["All", "Everyday", "Creator", "2-in-1", "Performance"];
+    const active = (state.category || "").toLowerCase();
+    return `
+      <nav class="ppk-nav" aria-label="Categories">
+        <div class="container">
+          ${cats
+            .map((c) => {
+              const value = c === "All" ? "" : c;
+              const isActive = (value || "").toLowerCase() === active;
+              return `<a href="#" data-category="${escapeHtml(value)}" class="${
+                isActive ? "active" : ""
+              }">${escapeHtml(c)}</a>`;
+            })
+            .join("")}
+        </div>
+      </nav>
+    `;
+  }
+
+  function renderHero() {
+    return `
+      <section class="ppk-hero">
+        <div class="ppk-hero-content">
+          <span class="ppk-hero-eyebrow">New Arrivals</span>
+          <h1>Shop Smart. Work Better.</h1>
+          <p>
+            Carefully selected laptops with real specifications, honest pricing,
+            and countrywide delivery. Order as a guest — no account needed.
+          </p>
+          <button class="ppk-hero-cta" data-scroll="products">
+            Browse Laptops
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5">
+              <path d="M5 12h14M13 6l6 6-6 6"/>
+            </svg>
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
+  function renderFeatures() {
+    const items = [
+      { icon: "🚚", title: "Free Countrywide Delivery", text: "On every laptop you purchase." },
+      { icon: "🛡️", title: "Genuine Products", text: "Real specs, real stock, real warranty." },
+      { icon: "💬", title: "Expert Support", text: "Chat with us before you buy." },
+      { icon: "💳", title: "Flexible Payment", text: "M-Pesa or pay on delivery." },
+    ];
+    return `
+      <section class="ppk-features">
+        ${items
+          .map(
+            (i) => `
+          <div class="ppk-feature">
+            <div class="ppk-feature-icon">${i.icon}</div>
+            <div>
+              <h3>${i.title}</h3>
+              <p>${i.text}</p>
+            </div>
+          </div>`
+          )
+          .join("")}
+      </section>
+    `;
+  }
+
+  function renderFilterbar() {
+    const cats = ["", "Everyday", "Creator", "2-in-1", "Performance"];
+    const active = (state.category || "").toLowerCase();
+    const labels = { "": "All Laptops", Everyday: "Everyday", Creator: "Creator", "2-in-1": "2-in-1", Performance: "Performance" };
+    const total = state.filteredProducts.length;
+    return `
+      <div class="ppk-filterbar">
+        <div class="ppk-chips">
+          ${cats
+            .map((c) => {
+              const isActive = (c || "").toLowerCase() === active;
+              return `<button class="ppk-chip ${
+                isActive ? "active" : ""
+              }" data-category="${escapeHtml(c)}">${escapeHtml(labels[c])}</button>`;
+            })
+            .join("")}
+        </div>
+        <div class="ppk-filter-meta">
+          Showing <strong>${total}</strong> laptop${total === 1 ? "" : "s"}${
+            state.search ? ` for “${escapeHtml(state.search)}”` : ""
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  function renderProductCard(product) {
+    const image = safeImage(product.images?.[0]);
+    const stockClass = product.stock <= 0 ? "out" : product.stock <= 3 ? "low" : "in";
+    const stockText =
+      product.stock <= 0
+        ? "Out of stock"
+        : product.stock <= 3
+        ? `Only ${product.stock} left`
+        : "In stock";
+    return `
+      <a class="ppk-card" href="/product/${escapeHtml(product.id)}" data-nav="/product/${escapeHtml(
+      product.id
+    )}">
+        <div class="ppk-card-media">
+          <img src="${escapeHtml(image)}" alt="${escapeHtml(product.name)}" loading="lazy" />
+          ${product.featured ? `<span class="ppk-card-tag featured">Featured</span>` : ""}
+          ${product.stock <= 0 ? `<span class="ppk-card-tag">Sold Out</span>` : ""}
+        </div>
+        <div class="ppk-card-body">
+          <span class="ppk-card-brand">${escapeHtml(product.brand)}</span>
+          <span class="ppk-card-title">${escapeHtml(product.name)}</span>
+          <span class="ppk-card-price">${nowMoney(product.price)}</span>
+          <span class="ppk-card-stock ${stockClass}">${stockText}</span>
+        </div>
+      </a>
+    `;
+  }
+
+  function renderProductGrid(products, title = "This Week's Best-sellers", linkText = "View all") {
+    return `
+      <section class="ppk-section" id="products">
+        <div class="ppk-section-head">
+          <h2>${escapeHtml(title)}</h2>
+          <button class="ppk-section-link" data-category="">${escapeHtml(
+            linkText
+          )} →</button>
+        </div>
+        ${
+          products.length
+            ? `<div class="ppk-grid">${products.map(renderProductCard).join("")}</div>`
+            : `<div class="ppk-empty"><h3>No laptops found</h3><p>Try a different search or category.</p></div>`
+        }
+      </section>
+    `;
+  }
+
+  function renderFooter() {
+    return `
+      <footer class="ppk-footer">
+        <div class="container">
+          <div class="ppk-footer-grid">
+            <div>
+              <h4>LaptopPlace Kenya</h4>
+              <p>Your trusted source for genuine laptops and accessories in Kenya.</p>
+            </div>
+            <div>
+              <h4>Shop</h4>
+              <a href="#" data-category="">All Laptops</a>
+              <a href="#" data-category="Everyday">Everyday</a>
+              <a href="#" data-category="Creator">Creator</a>
+              <a href="#" data-category="2-in-1">2-in-1</a>
+            </div>
+            <div>
+              <h4>Support</h4>
+              <a href="tel:+254759226354">Call Us</a>
+              <a href="mailto:info@laptopplacekenya.co.ke">Email Us</a>
+              <a href="/checkout" data-nav="/checkout">Checkout</a>
+              <a href="/admin" data-nav="/admin">Admin</a>
+            </div>
+            <div>
+              <h4>Contact</h4>
+              <a href="tel:+254759226354">📞 +254 759 226 354</a>
+              <a href="mailto:info@laptopplacekenya.co.ke">✉️ info@laptopplacekenya.co.ke</a>
+              <p style="margin-top:6px;">Nairobi, Kenya</p>
+            </div>
+          </div>
+          <div class="ppk-footer-bottom">
+            © ${new Date().getFullYear()} LaptopPlace Kenya. All rights reserved.
+          </div>
         </div>
       </footer>
-    </div>`;
-}
-
-function headerActions() {
-  loadBrandLogos();
-  document.querySelector("[data-menu-toggle]")?.addEventListener("click", () => {
-    document.querySelector("[data-mobile-links]")?.classList.toggle("open");
-  });
-}
-
-function categoryChip(name, selected) {
-  return `<button class="category-chip ${selected ? "active" : ""}" type="button" data-category="${escapeHtml(name)}">${escapeHtml(name)}</button>`;
-}
-
-function productCard(product, compared) {
-  const image = safeImage(product.images?.[0]);
-  return `
-    <article class="product-card">
-      <a class="product-visual" href="/product/${encodeURIComponent(product.id)}" aria-label="View ${escapeHtml(product.name)}">
-        <img src="${escapeHtml(image)}" alt="${escapeHtml(product.name)}" loading="lazy" data-fallback />
-        ${product.featured ? '<span class="pill pill-pick">Staff pick</span>' : ""}
-        <span class="pill pill-stock">${Number(product.stock) > 0 ? "In stock" : "Sold out"}</span>
+      <a class="ppk-whatsapp" href="https://wa.me/254759226354" target="_blank" rel="noopener" aria-label="Chat on WhatsApp">
+        <svg viewBox="0 0 24 24" fill="currentColor">
+          <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
+        </svg>
       </a>
-      <div class="product-body">
-        <div class="product-meta">${escapeHtml(product.brand)} <span aria-hidden="true">/</span> ${escapeHtml(product.category)}</div>
-        <h3 class="product-name"><a href="/product/${encodeURIComponent(product.id)}">${escapeHtml(product.name)}</a></h3>
-        <p class="product-description">${escapeHtml(product.description)}</p>
-      </div>
-      <div class="product-price-row">
-        <span class="price">${money(product.price)}</span><span class="price-note">one-time</span>
-        <button class="button button-soft button-small" type="button" data-add="${escapeHtml(product.id)}" aria-label="Add ${escapeHtml(product.name)} to bag" ${Number(product.stock) < 1 ? "disabled" : ""}>Add</button>
-      </div>
-      <div class="card-controls">
-        <button class="compare-toggle ${compared ? "selected" : ""}" type="button" data-compare="${escapeHtml(product.id)}">
-          <span class="checkbox-mark">${compared ? "✓" : ""}</span>${compared ? "In comparison" : "Compare specs"}
-        </button>
-        <a class="text-link" href="/product/${encodeURIComponent(product.id)}">Details <span aria-hidden="true">→</span></a>
-      </div>
-    </article>`;
-}
-
-function comparisonTable(products) {
-  if (!products.length) {
-    return `<div class="compare-empty"><span aria-hidden="true">+</span><span>Your comparison will appear here. Add up to three laptops from the lineup.</span></div>`;
-  }
-  const specKeys = [...new Set(products.flatMap((product) => Object.keys(product.specs || {})))].slice(0, 6);
-  const rows = [
-    ["Price", (product) => money(product.price)],
-    ["Category", (product) => product.category],
-    ...specKeys.map((key) => [key, (product) => product.specs?.[key] || "—"]),
-    ["Availability", (product) => Number(product.stock) > 0 ? `${product.stock} available` : "Unavailable"],
-  ];
-  return `<div class="table-scroll"><table class="data-table">
-    <thead><tr><th scope="col">At a glance</th>${products.map((product) => `<th scope="col">${escapeHtml(product.name)} <button class="compare-toggle" type="button" data-compare="${escapeHtml(product.id)}" aria-label="Remove ${escapeHtml(product.name)} from comparison">Remove</button></th>`).join("")}</tr></thead>
-    <tbody>${rows.map(([label, value]) => `<tr><th scope="row">${escapeHtml(label)}</th>${products.map((product) => `<td>${escapeHtml(value(product))}</td>`).join("")}</tr>`).join("")}</tbody>
-  </table></div>`;
-}
-
-async function showHome() {
-  app.innerHTML = shell('<main class="wrap"><div class="loading-block">Loading the laptop lineup…</div></main>');
-  headerActions();
-  let products;
-  try {
-    products = await api("/api/products");
-  } catch {
-    app.innerHTML = shell(`<main class="wrap section"><div class="panel"><h1 class="panel-title">The lineup is taking a moment.</h1><p class="panel-copy">We couldn’t reach the store catalogue. Check the connection and try again.</p><button class="button button-primary" type="button" data-retry>Try again</button></div></main>`);
-    headerActions();
-    document.querySelector("[data-retry]")?.addEventListener("click", showHome);
-    return;
+    `;
   }
 
-  let category = "All laptops";
-  let search = "";
-  let sort = "featured";
-  let compareIds = [];
-  let heroIndex = 0;
-  const categories = ["All laptops", ...new Set(products.map((product) => product.category).filter(Boolean))];
-  const categoryHints = {
-    "Everyday": "Easy picks for daily life",
-    "Creator": "For design, editing and ideas",
-    "2-in-1": "Touch, sketch and switch it up",
-    "Performance": "Power for bigger workloads",
-    "Gaming": "For play and graphics",
-  };
-  const categorySymbols = { "Everyday": "✦", "Creator": "◈", "2-in-1": "↻", "Performance": "↗", "Gaming": "✳" };
-  const quickCategories = categories.slice(1, 5);
+  function renderHome() {
+    return `
+      ${renderTopbar()}
+      ${renderHeader()}
+      ${renderNav()}
+      <main class="container">
+        ${renderHero()}
+        ${renderFeatures()}
+        ${renderFilterbar()}
+        ${renderProductGrid(state.filteredProducts, state.gridTitle)}
+      </main>
+      ${renderFooter()}
+    `;
+  }
 
-  const render = () => {
-    const query = search.trim().toLowerCase();
-    const filtered = products
-      .filter((product) => category === "All laptops" || product.category === category)
-      .filter((product) => `${product.name} ${product.brand} ${product.category} ${product.description} ${Object.values(product.specs || {}).join(" ")}`.toLowerCase().includes(query))
-      .sort((a, b) => sort === "price-low" ? a.price - b.price
-        : sort === "price-high" ? b.price - a.price
-          : sort === "name" ? a.name.localeCompare(b.name)
-            : Number(b.featured) - Number(a.featured));
-    const compared = products.filter((product) => compareIds.includes(product.id));
-    const hero = products.length ? products[heroIndex % products.length] : null;
-    const slideCopy = [
-      ["Your next idea deserves a great machine.", "Compare the details that matter, see every angle, and find a laptop that fits the way you work and live."],
-      ["Find the fit. Then get to it.", "Clear specifications and thoughtful recommendations make it easier to choose with confidence."],
-      ["More clarity. Better computing.", "Browse the collection, compare models side by side, and order as a guest when you are ready."],
-    ];
-    const copy = slideCopy[heroIndex % slideCopy.length];
-    app.innerHTML = shell(`
-      <main>
-        <section class="wrap hero" aria-label="Featured laptops">
-          <div class="hero-copy">
-            <p class="eyebrow">A better way to choose</p>
-            <h1 class="display-title" data-hero-title>${copy[0]}</h1>
-            <p class="hero-subtitle" data-hero-copy>${copy[1]}</p>
-            <div class="hero-actions"><a class="button button-primary" href="#catalog">Explore the lineup <span aria-hidden="true">→</span></a><a class="button button-secondary" href="#compare">Compare models</a></div>
-            <div class="hero-dots" role="group" aria-label="Showcase slides">${Array.from({ length: SHOWCASE_IMAGE_COUNT }, (_, index) => `<button class="hero-dot ${index === heroIndex % SHOWCASE_IMAGE_COUNT ? "active" : ""}" type="button" data-hero-dot="${index}" aria-label="Show laptop image ${index + 1} of ${SHOWCASE_IMAGE_COUNT}"></button>`).join("")}</div>
+  // ---------- Render: Product detail ----------
+  function renderDetail() {
+    const p = state.selectedProduct;
+    if (!p) {
+      return `
+        ${renderTopbar()}${renderHeader()}${renderNav()}
+        <main class="container">
+          <div class="ppk-empty">
+            <h3>Laptop not found</h3>
+            <p>It may have been removed.</p>
           </div>
-          <div class="hero-visual"><img class="hero-image" data-hero-image alt="Laptop ${heroIndex + 1} from the Laptop Place Kenya collection" /><span class="hero-caption" data-hero-caption>Laptop ${heroIndex + 1} / ${SHOWCASE_IMAGE_COUNT}</span></div>
-        </section>
-        ${quickCategories.length ? `<section class="wrap quick-choice" aria-labelledby="quick-choice-title">
-          <div class="quick-choice-heading"><p class="eyebrow">Start with what fits</p><h2 id="quick-choice-title">What kind of laptop are you looking for?</h2><p>Choose a category to narrow the lineup. You can compare the details before you decide.</p></div>
-          <div class="quick-choice-grid">${quickCategories.map((name, index) => `<button class="quick-choice-card" type="button" data-quick-category="${escapeHtml(name)}" aria-label="Browse ${escapeHtml(name)} laptops">
-            <span class="quick-choice-top"><span class="quick-choice-symbol" aria-hidden="true">${categorySymbols[name] || "✦"}</span><span class="quick-choice-number">0${index + 1}</span></span>
-            <span class="quick-choice-name">${escapeHtml(name)}</span><span class="quick-choice-hint">${escapeHtml(categoryHints[name] || "Explore laptops in this category")}</span>
-            <span class="quick-choice-link">Explore picks <span aria-hidden="true">→</span></span>
-          </button>`).join("")}</div>
-        </section>` : ""}
-        <section class="wrap section" id="catalog">
-          <div class="section-heading"><div><p class="eyebrow">The lineup</p><h2 class="section-title">Meet your next laptop. <a href =wa.me/+254799095244> whatsapp +254799095244</a></h2><p class="section-copy">Every pick has clear specifications, honest availability, and room to compare before you decide.</p></div><span class="guest-note">Guest checkout · No account needed</span></div>
-          <div class="filterbar"><div class="category-list">${categories.map((name) => categoryChip(name, category === name)).join("")}</div><div class="filter-actions"><input class="field search-field" type="search" placeholder="Search laptops" aria-label="Search laptops" data-search value="${escapeHtml(search)}" /><select class="select-field filter-select" aria-label="Sort laptops" data-sort><option value="featured" ${sort === "featured" ? "selected" : ""}>Featured first</option><option value="price-low" ${sort === "price-low" ? "selected" : ""}>Price: low to high</option><option value="price-high" ${sort === "price-high" ? "selected" : ""}>Price: high to low</option><option value="name" ${sort === "name" ? "selected" : ""}>Name A–Z</option></select></div></div>
-          ${filtered.length ? `<div class="product-grid">${filtered.map((product, index) => `<div style="animation-delay:${Math.min(index * 55, 300)}ms">${productCard(product, compareIds.includes(product.id))}</div>`).join("")}</div>` : `<div class="empty-state">No laptops match that search. Try another name or clear the filters.</div>`}
-        </section>
-        <section class="wrap section" id="compare"><div class="compare-panel"><div class="section-heading"><div><p class="eyebrow">Side by side</p><h2 class="section-title">A clearer comparison.</h2><p class="section-copy">Choose up to three laptops above to line up their key details.</p></div><a class="text-link" href="#catalog">Choose laptops <span aria-hidden="true">→</span></a></div><div data-compare-table>${comparisonTable(compared)}</div></div></section>
-        <section class="wrap section" id="guidance"><div class="guide-grid"><div class="guide-feature"><p class="eyebrow">A little guidance</p><h2>The best laptop is the one that fits your day.</h2><p>Start with what you will do most. Then compare memory, storage, and screen details across the models that catch your eye.</p><a class="button button-secondary" href="#catalog">Browse the lineup <span aria-hidden="true">→</span></a></div><div class="guide-cards"><article class="guide-card"><span class="eyebrow">01 / Workload</span><strong>Match the performance</strong><p>Choose a processor and memory level that fits the apps you use most.</p></article><article class="guide-card"><span class="eyebrow">02 / Storage</span><strong>Make room for projects</strong><p>Storage capacity matters for large files, libraries, and creative work.</p></article><article class="guide-card"><span class="eyebrow">03 / Shopping</span><strong>Order without an account</strong><p>Share delivery details at checkout. No customer registration needed.</p></article><article class="guide-card"><span class="eyebrow">04 / Confidence</span><strong>Compare calmly</strong><p>Put up to three laptops side by side before you choose.</p></article></div></div></section>
-      </main>`);
-    headerActions();
-    reportImageFailures();
-    updateHero();
-    document.querySelectorAll("[data-category]").forEach((button) => button.addEventListener("click", () => {
-      category = button.dataset.category;
-      render();
-    }));
-    document.querySelectorAll("[data-quick-category]").forEach((button) => button.addEventListener("click", () => {
-      category = button.dataset.quickCategory;
-      search = "";
-      render();
-      window.requestAnimationFrame(() => document.querySelector("#catalog")?.scrollIntoView({ behavior: "smooth", block: "start" }));
-    }));
-    document.querySelector("[data-search]")?.addEventListener("input", (event) => {
-      const input = event.currentTarget;
-      const selection = input.selectionStart;
-      search = input.value;
-      render();
-      const next = document.querySelector("[data-search]");
-      next.focus();
-      next.setSelectionRange(selection, selection);
-    });
-    document.querySelector("[data-sort]")?.addEventListener("change", (event) => {
-      sort = event.currentTarget.value;
-      render();
-    });
-    document.querySelectorAll("[data-add]").forEach((button) => button.addEventListener("click", () => {
-      const id = button.dataset.add;
-      const cart = readCart();
-      const existing = cart.find((line) => line.productId === id);
-      saveCart(existing
-        ? cart.map((line) => line.productId === id ? { ...line, quantity: line.quantity + 1 } : line)
-        : [...cart, { productId: id, quantity: 1 }]);
-      toast("Added to your bag.");
-    }));
-    document.querySelectorAll("[data-compare]").forEach((button) => button.addEventListener("click", () => {
-      const id = button.dataset.compare;
-      if (compareIds.includes(id)) compareIds = compareIds.filter((item) => item !== id);
-      else if (compareIds.length < 3) compareIds = [...compareIds, id];
-      else { toast("Choose up to three laptops to compare."); return; }
-      render();
-      document.querySelector("[data-compare-table]")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }));
-    document.querySelectorAll("[data-hero-dot]").forEach((button) => button.addEventListener("click", () => {
-      heroIndex = Number(button.dataset.heroDot);
-      updateHero();
-    }));
-  };
-
-  const updateHero = () => {
-    const slideCopy = [
-      ["Your next idea deserves a great machine.", "Compare the details that matter, see every angle, and find a laptop that fits the way you work and live."],
-      ["Find the fit. Then get to it.", "Clear specifications and thoughtful recommendations make it easier to choose with confidence."],
-      ["More clarity. Better computing.", "Browse the collection, compare models side by side, and order as a guest when you are ready."],
-    ];
-    const product = products.length ? products[heroIndex % products.length] : null;
-    const copy = slideCopy[heroIndex % slideCopy.length];
-    const image = document.querySelector("[data-hero-image]");
-    if (image) {
-      image.classList.add("is-changing");
-      loadShowcaseImage(image, heroIndex % SHOWCASE_IMAGE_COUNT, product?.images?.[0] || FALLBACK_IMAGE);
-      image.alt = `Laptop ${heroIndex % SHOWCASE_IMAGE_COUNT + 1} from the Laptop Place Kenya collection`;
-      window.setTimeout(() => image.classList.remove("is-changing"), 320);
+        </main>
+        ${renderFooter()}
+      `;
     }
-    const title = document.querySelector("[data-hero-title]");
-    const text = document.querySelector("[data-hero-copy]");
-    const caption = document.querySelector("[data-hero-caption]");
-    if (title) title.textContent = copy[0];
-    if (text) text.textContent = copy[1];
-    if (caption) caption.textContent = `Laptop ${heroIndex % SHOWCASE_IMAGE_COUNT + 1} / ${SHOWCASE_IMAGE_COUNT}`;
-    document.querySelectorAll("[data-hero-dot]").forEach((button) => button.classList.toggle("active", Number(button.dataset.heroDot) === heroIndex % SHOWCASE_IMAGE_COUNT));
-  };
+    const images = (p.images && p.images.length ? p.images : [FALLBACK_IMAGE]).map(safeImage);
+    const activeImage = images[state.galleryIndex] || images[0];
+    const stockClass = p.stock <= 0 ? "sold" : p.stock <= 3 ? "low" : "";
+    const stockText =
+      p.stock <= 0 ? "Out of stock" : p.stock <= 3 ? `Only ${p.stock} left` : "In stock";
 
-  render();
-  window.setInterval(() => {
-    heroIndex = (heroIndex + 1) % SHOWCASE_IMAGE_COUNT;
-    updateHero();
-  }, 3000);
-}
-
-function specTiles(specs = {}) {
-  const entries = Object.entries(specs);
-  if (!entries.length) return '<div class="empty-state">Laptop specifications will be added soon.</div>';
-  return entries.map(([label, value]) => `<div class="spec-tile"><span>${escapeHtml(label.replace(/([A-Z])/g, " $1"))}</span><span>${escapeHtml(value)}</span></div>`).join("");
-}
-
-async function showProduct(productId) {
-  app.innerHTML = shell('<main class="wrap"><div class="loading-block">Loading laptop details…</div></main>');
-  headerActions();
-  try {
-    const [product, similar] = await Promise.all([
-      api(`/api/products/${encodeURIComponent(productId)}`),
-      api(`/api/products/${encodeURIComponent(productId)}/similar`).catch(() => []),
-    ]);
-    const images = product.images?.length ? product.images : [FALLBACK_IMAGE];
-    let imageIndex = 0;
-    const renderGallery = () => {
-      const mainImage = document.querySelector("[data-gallery-main]");
-      if (mainImage) {
-        mainImage.src = safeImage(images[imageIndex]);
-        mainImage.alt = `${product.name}, view ${imageIndex + 1}`;
-        document.querySelector("[data-gallery-count]").textContent = `${imageIndex + 1} / ${images.length}`;
-        document.querySelectorAll("[data-gallery-thumb]").forEach((button, index) => button.classList.toggle("active", index === imageIndex));
-      }
-    };
-    app.innerHTML = shell(`
-      <main class="wrap">
-        <div class="detail-layout">
-          <section aria-label="Product photos">
-            <a href="/" class="back-link">← Back to all laptops</a>
-            <div class="gallery-main"><img data-gallery-main src="${escapeHtml(safeImage(images[0]))}" alt="${escapeHtml(product.name)}" data-fallback /><button class="gallery-arrow gallery-prev" type="button" data-gallery-prev aria-label="Previous product photo">‹</button><button class="gallery-arrow gallery-next" type="button" data-gallery-next aria-label="Next product photo">›</button><span class="gallery-count" data-gallery-count>1 / ${images.length}</span></div>
-            <div class="thumb-row" role="group" aria-label="Choose product photo">${images.map((image, index) => `<button class="thumb ${index === 0 ? "active" : ""}" type="button" data-gallery-thumb="${index}" aria-label="Show product photo ${index + 1}"><img src="${escapeHtml(safeImage(image))}" alt="" data-fallback /></button>`).join("")}</div>
-          </section>
-          <section class="detail-copy">
-            <p class="eyebrow">${escapeHtml(product.brand)} / ${escapeHtml(product.category)}</p>
-            <h1 class="detail-title">${escapeHtml(product.name)}</h1>
-            <p class="detail-description">${escapeHtml(product.description)}</p>
-            <p class="detail-price">${money(product.price)}</p>
-            <p class="stock-line"><span class="stock-dot ${Number(product.stock) > 0 ? "" : "sold"}"></span>${Number(product.stock) > 0 ? `${product.stock} available` : "Currently unavailable"}</p>
-            <div class="detail-actions"><button class="button button-primary" type="button" data-add-detail ${Number(product.stock) < 1 ? "disabled" : ""}>Add to bag</button><a class="button button-secondary" href="/checkout">Go to checkout</a></div>
-            <div class="service-points"><span>Guest checkout</span><span>No account required</span><span>Delivery details at checkout</span></div>
-            <section class="assistant-card" aria-labelledby="assistant-heading">
-              <div class="assistant-top"><div><p class="eyebrow">Your AI laptop guide</p><h2 id="assistant-heading" class="assistant-title">Need a second opinion?</h2><p class="assistant-copy">Ask about this laptop’s listed specs, performance, or portability. The assistant uses this model’s details to help you decide.</p></div><span class="assistant-badge" aria-label="AI assistant">AI</span></div>
-              <div class="assistant-prompts" aria-label="Suggested questions">
-                <button type="button" data-assistant-prompt="What kind of work is this laptop best suited for?">Best for my work?</button>
-                <button type="button" data-assistant-prompt="Is this laptop a good fit for school or university?">Good for school?</button>
-                <button type="button" data-assistant-prompt="What are the main trade-offs of this laptop?">Main trade-offs?</button>
+    return `
+      ${renderTopbar()}${renderHeader()}${renderNav()}
+      <main class="container">
+        <div class="ppk-detail-layout">
+          <div>
+            <button class="ppk-back-link" data-nav="/">
+              ← Back to showroom
+            </button>
+            <div class="ppk-gallery-main">
+              <img src="${escapeHtml(activeImage)}" alt="${escapeHtml(p.name)}" />
+              ${
+                images.length > 1
+                  ? `
+                <button class="ppk-gallery-arrow ppk-gallery-prev" id="gallery-prev" aria-label="Previous image">‹</button>
+                <button class="ppk-gallery-arrow ppk-gallery-next" id="gallery-next" aria-label="Next image">›</button>
+                <span class="ppk-gallery-count">${state.galleryIndex + 1} / ${images.length}</span>
+              `
+                  : ""
+              }
+            </div>
+            ${
+              images.length > 1
+                ? `<div class="ppk-thumbs">${images
+                    .map(
+                      (img, i) => `
+                  <button class="ppk-thumb ${i === state.galleryIndex ? "active" : ""}" data-gallery-index="${i}">
+                    <img src="${escapeHtml(img)}" alt="View ${i + 1}" />
+                  </button>`
+                    )
+                    .join("")}</div>`
+                : ""
+            }
+            <div class="ppk-spec-section">
+              <div class="ppk-section-head"><h2>Specifications</h2></div>
+              <div class="ppk-spec-grid">
+                ${Object.entries(p.specs || {})
+                  .map(
+                    ([k, v]) => `
+                  <div class="ppk-spec-tile">
+                    <span>${escapeHtml(k)}</span>
+                    <span>${escapeHtml(v)}</span>
+                  </div>`
+                  )
+                  .join("")}
               </div>
-              <div class="assistant-messages" data-chat-messages><div class="assistant-message">I’m ready to help you understand the specs. Send a question to start.</div></div>
-              <form class="assistant-form" data-chat-form><textarea class="textarea-field" name="question" required maxlength="1200" placeholder="Ask anything about this laptop…" aria-label="Question about this laptop"></textarea><button class="button button-primary" type="submit" data-chat-submit>Ask the AI assistant</button></form>
-            </section>
+            </div>
+          </div>
+
+          <div class="ppk-detail-copy">
+            <div class="ppk-detail-brand">${escapeHtml(p.brand)} · ${escapeHtml(p.category)}</div>
+            <h1 class="ppk-detail-title">${escapeHtml(p.name)}</h1>
+            <div class="ppk-stock-line">
+              <span class="ppk-stock-dot ${stockClass}"></span> ${stockText}
+            </div>
+            <div class="ppk-detail-price">${nowMoney(p.price)}</div>
+            <p class="ppk-detail-description">${escapeHtml(p.description)}</p>
+            <div class="ppk-detail-actions">
+              <div class="ppk-qty">
+                <button type="button" id="qty-dec" aria-label="Decrease quantity">−</button>
+                <input id="qty-input" type="number" min="1" max="${Math.max(
+                  1,
+                  p.stock
+                )}" value="1" />
+                <button type="button" id="qty-inc" aria-label="Increase quantity">+</button>
+              </div>
+              <button class="ppk-btn ppk-btn-primary" id="add-to-cart-btn" ${
+                p.stock <= 0 ? "disabled" : ""
+              }>
+                ${p.stock <= 0 ? "Out of stock" : "Add to cart"}
+              </button>
+              <button class="ppk-btn ppk-btn-dark" id="buy-now-btn" ${
+                p.stock <= 0 ? "disabled" : ""
+              }>
+                Buy now
+              </button>
+            </div>
+            <div class="ppk-service-points">
+              <span>🚚 Free delivery</span>
+              <span>🛡️ Genuine warranty</span>
+              <span>💬 Chat support</span>
+              <span>💳 M-Pesa or offline</span>
+            </div>
+
+            ${renderAssistant()}
+          </div>
+        </div>
+
+        <section class="ppk-section">
+          <div class="ppk-section-head">
+            <h2>Similar laptops</h2>
+          </div>
+          <div id="similar-grid" class="ppk-similar-grid"></div>
+        </section>
+      </main>
+      ${renderFooter()}
+    `;
+  }
+
+  function renderAssistant() {
+    const messages = state.assistantMessages;
+    return `
+      <div class="ppk-assistant">
+        <div class="ppk-assistant-head">
+          <div class="ppk-assistant-avatar">AI</div>
+          <div>
+            <h3>Ask about this laptop</h3>
+            <p>Answers based only on the product details above.</p>
+          </div>
+        </div>
+        <div class="ppk-assistant-messages" id="assistant-messages">
+          ${
+            messages.length
+              ? messages
+                  .map(
+                    (m) => `
+              <div class="ppk-assistant-message ${m.role === "user" ? "user" : ""} ${
+                      m.error ? "error" : ""
+                    }">${escapeHtml(m.text)}</div>
+            `
+                  )
+                  .join("")
+              : `<div class="ppk-assistant-message">Hi! Ask me anything about this laptop's specs, battery, or suitability.</div>`
+          }
+        </div>
+        <form class="ppk-assistant-form" id="assistant-form">
+          <textarea id="assistant-input" placeholder="e.g. Is this good for video editing?" ${
+            state.assistantLoading ? "disabled" : ""
+          }></textarea>
+          <button class="ppk-btn ppk-btn-primary" type="submit" ${
+            state.assistantLoading ? "disabled" : ""
+          }>${state.assistantLoading ? "…" : "Ask"}</button>
+        </form>
+      </div>
+    `;
+  }
+
+  // ---------- Render: Checkout ----------
+  function renderCheckout() {
+    const items = state.cart
+      .map((ci) => {
+        const p = state.products.find((x) => x.id === ci.productId);
+        return p ? { ...ci, product: p } : null;
+      })
+      .filter(Boolean);
+    const total = items.reduce((sum, i) => sum + i.product.price * i.quantity, 0);
+
+    if (!items.length && !state.orderResult) {
+      return `
+        ${renderTopbar()}${renderHeader()}${renderNav()}
+        <main class="container">
+          <div class="ppk-empty" style="margin:40px 0;">
+            <h3>Your cart is empty</h3>
+            <p>Add a laptop to continue to checkout.</p>
+            <button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px;">Browse laptops</button>
+          </div>
+        </main>
+        ${renderFooter()}
+      `;
+    }
+
+    if (state.orderResult) {
+      return renderOrderSuccess();
+    }
+
+    const mpesaEnabled = state.settings.mpesaEnabled;
+    return `
+      ${renderTopbar()}${renderHeader()}${renderNav()}
+      <main class="container">
+        <div class="ppk-checkout-layout">
+          <section class="ppk-panel">
+            <h2>Guest checkout</h2>
+            <p class="ppk-panel-copy">No account needed. We'll send your receipt to your email.</p>
+            <form id="checkout-form" novalidate>
+              <div class="ppk-form-grid">
+                <label class="ppk-label">Full name
+                  <input class="ppk-field" name="name" required autocomplete="name" />
+                </label>
+                <label class="ppk-label">Email
+                  <input class="ppk-field" name="email" type="email" required autocomplete="email" />
+                </label>
+                <label class="ppk-label">Phone (M-Pesa)
+                  <input class="ppk-field" name="phone" required autocomplete="tel" placeholder="07xx xxx xxx" />
+                </label>
+                <label class="ppk-label">Delivery address
+                  <input class="ppk-field" name="deliveryAddress" required autocomplete="street-address" />
+                </label>
+                <div class="ppk-label ppk-label-full">
+                  Payment method
+                  <div class="ppk-payment-methods">
+                    <label class="ppk-payment-option">
+                      <input type="radio" name="paymentMethod" value="mpesa" ${
+                        mpesaEnabled ? "checked" : "disabled"
+                      } />
+                      <span>
+                        <strong>M-Pesa</strong>
+                        <small>${
+                          mpesaEnabled
+                            ? "Pay now via STK push to your phone."
+                            : "Not configured by the store."
+                        }</small>
+                      </span>
+                    </label>
+                    <label class="ppk-payment-option">
+                      <input type="radio" name="paymentMethod" value="offline" ${
+                        mpesaEnabled ? "" : "checked"
+                      } />
+                      <span>
+                        <strong>Offline payment</strong>
+                        <small>Pay on delivery or via bank transfer.</small>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+              ${
+                state.paymentMessage
+                  ? `<div class="ppk-notice ${
+                      state.paymentStatus === "paid"
+                        ? "success"
+                        : state.paymentStatus === "failed"
+                        ? "error"
+                        : "info"
+                    }">${escapeHtml(state.paymentMessage)}</div>`
+                  : ""
+              }
+              <div style="margin-top:16px; display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="ppk-btn ppk-btn-primary" type="submit" ${
+                  state.checkoutSubmitting ? "disabled" : ""
+                }>${state.checkoutSubmitting ? "Placing order…" : "Place order"}</button>
+                <button class="ppk-btn" type="button" data-nav="/">Keep shopping</button>
+              </div>
+            </form>
+          </section>
+
+          <section class="ppk-panel">
+            <h2>Order summary</h2>
+            <p class="ppk-panel-copy">${items.length} item${items.length === 1 ? "" : "s"}</p>
+            ${items
+              .map(
+                (i) => `
+              <div class="ppk-order-line">
+                <img src="${escapeHtml(safeImage(i.product.images?.[0]))}" alt="" />
+                <div>
+                  <h3>${escapeHtml(i.product.name)}</h3>
+                  <div class="ppk-order-meta">${escapeHtml(i.product.brand)} · Qty ${i.quantity}</div>
+                  <div class="ppk-order-meta">
+                    <button class="ppk-btn ppk-btn-sm" data-cart-dec="${escapeHtml(i.productId)}">−</button>
+                    <button class="ppk-btn ppk-btn-sm" data-cart-inc="${escapeHtml(i.productId)}">+</button>
+                    <button class="ppk-btn ppk-btn-sm ppk-btn-danger" data-cart-remove="${escapeHtml(
+                      i.productId
+                    )}">Remove</button>
+                  </div>
+                </div>
+                <div class="ppk-order-price">${nowMoney(i.product.price * i.quantity)}</div>
+              </div>
+            `
+              )
+              .join("")}
+            <div class="ppk-order-total">
+              <span>Total</span>
+              <span>${nowMoney(total)}</span>
+            </div>
           </section>
         </div>
-        <section class="section spec-section"><p class="eyebrow">The details</p><h2 class="section-title">Specifications.</h2><div class="spec-grid">${specTiles(product.specs)}</div></section>
-        ${similar.length ? `<section class="section"><p class="eyebrow">Worth a look</p><h2 class="section-title">Similar machines.</h2><div class="similar-grid">${similar.slice(0, 3).map((item) => `<a class="similar-card" href="/product/${encodeURIComponent(item.id)}"><img src="${escapeHtml(safeImage(item.images?.[0]))}" alt="${escapeHtml(item.name)}" loading="lazy" data-fallback /><span><span class="product-meta">${escapeHtml(item.category)}</span><h3>${escapeHtml(item.name)}</h3><span class="price">${money(item.price)}</span></span></a>`).join("")}</div></section>` : ""}
-      </main>`);
-    headerActions();
-    reportImageFailures();
-    document.querySelector("[data-gallery-prev]")?.addEventListener("click", () => { imageIndex = (imageIndex + images.length - 1) % images.length; renderGallery(); });
-    document.querySelector("[data-gallery-next]")?.addEventListener("click", () => { imageIndex = (imageIndex + 1) % images.length; renderGallery(); });
-    document.querySelectorAll("[data-gallery-thumb]").forEach((button) => button.addEventListener("click", () => {
-      imageIndex = Number(button.dataset.galleryThumb);
-      renderGallery();
-    }));
-    document.querySelector("[data-add-detail]")?.addEventListener("click", () => {
-      const cart = readCart();
-      const existing = cart.find((line) => line.productId === product.id);
-      saveCart(existing
-        ? cart.map((line) => line.productId === product.id ? { ...line, quantity: line.quantity + 1 } : line)
-        : [...cart, { productId: product.id, quantity: 1 }]);
-      toast("Added to your bag.");
-    });
-    document.querySelector("[data-chat-form]")?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const input = form.elements.question;
-      const message = input.value.trim();
-      if (!message) return;
-      const output = document.querySelector("[data-chat-messages]");
-      const submit = document.querySelector("[data-chat-submit]");
-      output.insertAdjacentHTML("beforeend", `<div class="assistant-message"><strong>You:</strong> ${escapeHtml(message)}</div>`);
-      input.value = "";
-      submit.disabled = true;
-      submit.textContent = "Checking the product details…";
-      try {
-        const result = await api("/api/assistant/chat", { method: "POST", body: { productId: product.id, message } });
-        output.insertAdjacentHTML("beforeend", `<div class="assistant-message answer"><strong>Cohere:</strong> ${escapeHtml(result.reply)}</div>`);
-      } catch (error) {
-        const text = error.status === 503
-          ? "Cohere chat is not configured yet. Add COHERE_API_KEY through project Secrets to enable product answers."
-          : error.message || "Cohere could not answer right now. Please try again.";
-        output.insertAdjacentHTML("beforeend", `<div class="assistant-message error" role="status">${escapeHtml(text)}</div>`);
-      } finally {
-        submit.disabled = false;
-        submit.textContent = "Ask the AI assistant";
-      }
-      output.scrollTop = output.scrollHeight;
-    });
-    document.querySelectorAll("[data-assistant-prompt]").forEach((button) => button.addEventListener("click", () => {
-      const input = document.querySelector("[data-chat-form] [name='question']");
-      if (!input) return;
-      input.value = button.dataset.assistantPrompt || "";
-      input.form?.requestSubmit();
-    }));
-  } catch {
-    app.innerHTML = shell(`<main class="wrap section"><a href="/" class="back-link">← Back to all laptops</a><div class="panel" style="margin-top:18px"><h1 class="panel-title">This laptop isn’t available right now.</h1><p class="panel-copy">The product details could not be loaded.</p><a class="button button-primary" href="/">Return to the lineup</a></div></main>`);
-    headerActions();
+      </main>
+      ${renderFooter()}
+    `;
   }
-}
 
-async function showCheckout() {
-  app.innerHTML = shell('<main class="wrap"><div class="loading-block">Preparing your bag…</div></main>');
-  headerActions();
-  let products = [];
-  let mpesaEnabled = false;
-  let offlinePaymentEnabled = true;
-  const [productsResult, settingsResult] = await Promise.allSettled([
-    api("/api/products"),
-    api("/api/settings"),
-  ]);
-  if (productsResult.status === "fulfilled") products = productsResult.value;
-  if (settingsResult.status === "fulfilled") {
-    mpesaEnabled = settingsResult.value.mpesaEnabled === true;
-    offlinePaymentEnabled = settingsResult.value.offlinePaymentEnabled !== false;
-  }
-  let cart = readCart();
-  let complete = null;
-  let paymentError = "";
-  if (!cart.length) {
-    try {
-      const savedReference = localStorage.getItem(LAST_ORDER_KEY) || "";
-      if (/^SK-[A-F0-9]{12}$/i.test(savedReference)) {
-        const savedStatus = await api(`/api/orders/${encodeURIComponent(savedReference)}/payment`);
-        complete = { reference: savedReference, ...savedStatus };
-      }
-    } catch (statusError) {
-      if (statusError.status === 404) localStorage.removeItem(LAST_ORDER_KEY);
-    }
-  }
-  const render = () => {
-    const rows = cart.map((line) => ({ line, product: products.find((item) => item.id === line.productId) })).filter((row) => row.product);
-    const total = rows.reduce((sum, row) => sum + Number(row.product.price) * Number(row.line.quantity), 0);
-    const checkoutContent = complete
-      ? (() => {
-          const paymentStatus = String(complete.paymentStatus || "unpaid").toLowerCase();
-          const paid = paymentStatus === "paid";
-          const offline = complete.paymentMethod === "offline";
-          const message = paymentError
-            || (paid ? offline ? "The store has recorded your cash-on-delivery payment." : "Payment confirmed by M-Pesa. Your order is now paid."
-              : offline ? "Your order is saved for cash on delivery. Pay in cash when it arrives; the store will record payment after receiving it."
-              : paymentStatus === "pending" ? "M-Pesa prompt sent. Check your phone and approve the payment."
-                : paymentStatus === "starting" ? "Your M-Pesa request is being prepared. Please wait a moment."
-                  : paymentStatus === "unknown" ? "We could not confirm whether the prompt was sent. Check your phone or contact the store before retrying."
-                    : mpesaEnabled ? "The order is saved, but payment has not been confirmed. You can try again."
-                      : "The order is saved as an unpaid request. M-Pesa is not connected yet.");
-          return `<main class="wrap checkout-layout"><section class="panel"><p class="eyebrow">${paid ? "Payment confirmed" : offline ? "Cash on delivery" : "Order received"}</p><h1 class="panel-title">${paid ? "Your laptop is paid for." : "Your order is saved."}</h1><p class="panel-copy">Order reference: <strong>${escapeHtml(complete.reference)}</strong></p><div class="notice ${paid ? "success" : "warning"} payment-notice" role="status">${escapeHtml(message)}</div>${!paid && !offline ? `<div class="payment-actions"><button class="button button-secondary" type="button" data-check-payment>Check payment status</button>${mpesaEnabled && paymentStatus !== "unknown" ? '<button class="button button-primary" type="button" data-retry-payment>Send M-Pesa prompt</button>' : ""}</div>` : complete.receipt ? `<p class="panel-copy receipt-copy">M-Pesa receipt: <strong>${escapeHtml(complete.receipt)}</strong></p>` : ""}<a href="/" class="button button-primary" style="margin-top:18px">Continue shopping</a></section></main>`;
-        })()
-      : rows.length
-        ? `<main class="wrap checkout-layout">
-            <section class="panel"><p class="eyebrow">Guest checkout</p><h1 class="panel-title">Delivery details.</h1><p class="panel-copy">No account required. Add your contact and delivery address. ${mpesaEnabled ? "Choose M-Pesa to pay now, or pay cash when your laptop is delivered." : "M-Pesa is not connected yet. You can still place an order and pay cash on delivery."}</p>
-              <form class="form-grid" data-checkout-form>
-                <label class="form-label">Full name<input class="field" name="name" autocomplete="name" required maxlength="120" /></label>
-                <label class="form-label">Email address<input class="field" type="email" name="email" autocomplete="email" required maxlength="180" /></label>
-                <label class="form-label">Contact phone number<input class="field" type="tel" name="phone" autocomplete="tel" inputmode="tel" placeholder="0712 345 678" required maxlength="40" /></label>
-                <label class="form-label full">Delivery address<textarea class="textarea-field" name="deliveryAddress" autocomplete="street-address" required maxlength="500"></textarea></label>
-                <fieldset class="payment-method-picker full"><legend>Choose how to pay</legend><div class="payment-method-options">
-                  ${mpesaEnabled ? `<label class="payment-method-option"><input type="radio" name="paymentMethod" value="mpesa" checked /><span><strong>M-Pesa</strong><small>Pay now with a prompt to your phone.</small></span></label>` : ""}
-                  ${offlinePaymentEnabled ? `<label class="payment-method-option"><input type="radio" name="paymentMethod" value="offline" ${mpesaEnabled ? "" : "checked"} /><span><strong>Cash on delivery</strong><small>Pay cash when your laptop is delivered.</small></span></label>` : ""}
-                </div></fieldset>
-                <div class="notice ${mpesaEnabled ? "success" : "warning"} full">${mpesaEnabled ? "M-Pesa is confirmed by Tuma. Cash-on-delivery orders stay pending until staff records the cash as received." : "Cash-on-delivery orders stay pending until staff records the cash as received."}</div>
-                <button class="button button-primary full" type="submit" data-submit-order>${mpesaEnabled ? "Place order & pay with M-Pesa" : "Place order · cash on delivery"} · ${money(total)}</button>
-                <p class="error-text full" data-order-error hidden></p>
-              </form>
-            </section>
-            <aside class="panel"><h2 class="panel-title">Your bag.</h2><div>${rows.map(({ line, product }) => `<div class="order-line"><img src="${escapeHtml(safeImage(product.images?.[0]))}" alt="${escapeHtml(product.name)}" data-fallback /><div><h3>${escapeHtml(product.name)}</h3><div class="quantity-control"><button type="button" data-quantity="${escapeHtml(product.id)}" data-delta="-1" aria-label="Remove one ${escapeHtml(product.name)}">−</button><span>${line.quantity}</span><button type="button" data-quantity="${escapeHtml(product.id)}" data-delta="1" aria-label="Add one ${escapeHtml(product.name)}" ${line.quantity >= product.stock ? "disabled" : ""}>+</button><button type="button" class="text-link" data-remove="${escapeHtml(product.id)}">Remove</button></div></div><span class="price">${money(product.price * line.quantity)}</span></div>`).join("")}</div><div class="order-total"><span>Total</span><span>${money(total)}</span></div><a class="text-link" href="/" style="margin-top:15px">Continue shopping</a></aside>
-          </main>`
-        : `<main class="wrap checkout-layout"><section class="panel"><p class="eyebrow">Your bag</p><h1 class="panel-title">Nothing in your bag yet.</h1><p class="panel-copy">Browse the lineup and add a laptop when you find the right fit.</p><a class="button button-primary" href="/" style="margin-top:16px">Browse laptops</a></section></main>`;
-    app.innerHTML = shell(checkoutContent);
-    headerActions();
-    reportImageFailures();
-    document.querySelectorAll('[name="paymentMethod"]').forEach((input) => input.addEventListener("change", (event) => {
-      const method = event.currentTarget.value;
-      const button = document.querySelector("[data-submit-order]");
-      if (button) button.textContent = `${method === "mpesa" ? "Place order & pay with M-Pesa" : "Place order · cash on delivery"} · ${money(total)}`;
-    }));
-    document.querySelectorAll("[data-quantity]").forEach((button) => button.addEventListener("click", () => {
-      const id = button.dataset.quantity;
-      const delta = Number(button.dataset.delta);
-      cart = cart.map((line) => line.productId === id ? { ...line, quantity: line.quantity + delta } : line).filter((line) => line.quantity > 0);
-      saveCart(cart);
-      render();
-    }));
-    document.querySelectorAll("[data-remove]").forEach((button) => button.addEventListener("click", () => {
-      cart = cart.filter((line) => line.productId !== button.dataset.remove);
-      saveCart(cart);
-      render();
-    }));
-    document.querySelector("[data-checkout-form]")?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const submit = document.querySelector("[data-submit-order]");
-      const error = document.querySelector("[data-order-error]");
-      const values = Object.fromEntries(new FormData(form).entries());
-      submit.disabled = true;
-      submit.textContent = values.paymentMethod === "mpesa" ? "Preparing M-Pesa payment…" : "Saving offline order…";
-      error.hidden = true;
-      try {
-        complete = await api("/api/orders", {
-          method: "POST",
-          body: { ...values, items: cart.map((line) => ({ productId: line.productId, quantity: Number(line.quantity) })) },
-        });
-        try { localStorage.setItem(LAST_ORDER_KEY, complete.reference); } catch {}
-        cart = [];
-        saveCart(cart);
-        if (values.paymentMethod === "mpesa") {
-          try {
-            const payment = await api("/api/payments/mpesa", {
-              method: "POST",
-              body: { reference: complete.reference },
-            });
-            complete = { ...complete, ...payment };
-          } catch (paymentRequestError) {
-            paymentError = paymentRequestError.message || "M-Pesa could not start. Please check the order status before trying again.";
-            complete.paymentStatus = [409, 504].includes(paymentRequestError.status) ? "unknown" : "failed";
+  function renderOrderSuccess() {
+    const o = state.orderResult;
+    const paid = o.paymentStatus === "paid";
+    const pending = o.paymentStatus === "pending" || o.paymentStatus === "starting";
+    return `
+      ${renderTopbar()}${renderHeader()}${renderNav()}
+      <main class="container">
+        <section class="ppk-panel" style="margin:36px 0; max-width:640px; margin-inline:auto; text-align:center;">
+          <h2 style="margin-bottom:8px;">Thank you, ${escapeHtml(o.name)}!</h2>
+          <p class="ppk-panel-copy">Order reference <strong>${escapeHtml(o.reference)}</strong></p>
+          <div class="ppk-notice ${paid ? "success" : pending ? "info" : ""}">
+            ${
+              paid
+                ? "Payment confirmed. We'll deliver your laptop shortly."
+                : pending
+                ? "We're waiting for your M-Pesa payment. Approve the prompt on your phone."
+                : "Your order is received. Please complete payment to confirm delivery."
+            }
+          </div>
+          ${
+            o.paymentMethod === "mpesa" && !paid
+              ? `<button class="ppk-btn ppk-btn-primary" id="pay-now-btn" style="margin-top:14px;">
+                  ${
+                    state.paymentStatus === "starting"
+                      ? "Sending prompt…"
+                      : "Pay with M-Pesa"
+                  }
+                </button>
+                <button class="ppk-btn" id="check-payment-btn" style="margin-top:14px;">
+                  Check payment status
+                </button>`
+              : ""
           }
-        }
-        render();
-      } catch (requestError) {
-        error.textContent = requestError.message || "We could not submit this order. Please try again.";
-        error.hidden = false;
-        submit.disabled = false;
-        submit.textContent = `${values.paymentMethod === "mpesa" ? "Place order & pay with M-Pesa" : "Place order · cash on delivery"} · ${money(total)}`;
-      }
-    });
-    document.querySelector("[data-check-payment]")?.addEventListener("click", async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      button.textContent = "Checking with M-Pesa…";
-      paymentError = "";
-      try {
-        const status = await api(`/api/orders/${encodeURIComponent(complete.reference)}/payment`);
-        complete.paymentStatus = status.paymentStatus;
-        complete.receipt = status.receipt || complete.receipt;
-      } catch (statusError) {
-        paymentError = statusError.message || "We could not check payment status. Please try again.";
-      }
-      render();
-    });
-    document.querySelector("[data-retry-payment]")?.addEventListener("click", async (event) => {
-      const button = event.currentTarget;
-      button.disabled = true;
-      button.textContent = "Sending prompt…";
-      paymentError = "";
-      try {
-        const payment = await api("/api/payments/mpesa", {
-          method: "POST",
-          body: { reference: complete.reference },
-        });
-        complete = { ...complete, ...payment };
-      } catch (paymentRequestError) {
-        paymentError = paymentRequestError.message || "M-Pesa could not start. Check payment status before trying again.";
-        complete.paymentStatus = [409, 504].includes(paymentRequestError.status) ? "unknown" : "failed";
-      }
-      render();
-    });
-  };
-  render();
-}
-
-function parseSpecs(text) {
-  return Object.fromEntries(
-    String(text || "")
-      .split(/\r?\n/)
-      .map((line) => line.split(":"))
-      .filter((parts) => parts.length >= 2 && parts[0].trim() && parts.slice(1).join(":").trim())
-      .map((parts) => [parts[0].trim(), parts.slice(1).join(":").trim()])
-      .slice(0, 30),
-  );
-}
-
-async function showAdmin() {
-  app.innerHTML = shell('<main class="wrap admin-page"><div class="loading-block">Checking store access…</div></main>', { admin: true });
-  headerActions();
-  let session;
-  try {
-    session = await api("/api/admin/session");
-  } catch (error) {
-    showAdminError(error.message);
-    return;
+          <div style="margin-top:20px;">
+            <button class="ppk-btn" data-nav="/">Continue shopping</button>
+          </div>
+        </section>
+      </main>
+      ${renderFooter()}
+    `;
   }
-  if (!session.configured) {
-    showAdminLogin(null, session.error || "Add a strong ADMIN_PASSWORD through project Secrets to enable store administration.", true);
-  } else if (!session.authenticated) {
-    showAdminLogin(null, "", false);
-  } else {
-    drawAdmin("products");
-  }
-}
 
-function showAdminError(message) {
-  app.innerHTML = shell(`<main class="wrap admin-login-wrap"><section class="admin-login-card"><div class="admin-login-band"></div><div class="admin-login-body"><p class="eyebrow">Store access</p><h1 class="panel-title">Admin page unavailable.</h1><p class="panel-copy">${escapeHtml(message)}</p><a class="button button-secondary" href="/">Return to the store</a></div></section></main>`, { admin: true });
-  headerActions();
-}
-
-function showAdminLogin(message, setupMessage = "", locked = false) {
-  const notice = locked
-    ? `<div class="notice warning" style="margin-top:15px">${escapeHtml(setupMessage)} The username is admin. The password is read only from the project’s Secrets and is never stored in the source code.</div>`
-    : setupMessage ? `<div class="notice warning" style="margin-top:15px">${escapeHtml(setupMessage)}</div>` : "";
-  app.innerHTML = shell(`
-    <main class="wrap admin-login-wrap">
-      <section class="admin-login-card"><div class="admin-login-band"></div><div class="admin-login-body">
-        <p class="eyebrow">Laptop Place Kenya management</p><h1 class="panel-title">Store access.</h1>
-        <p class="panel-copy">Sign in to manage laptop listings, customer orders, storefront appearance, and anonymous visit totals.</p>
-        ${notice}
-        ${locked ? "" : `<form class="form-grid" data-admin-login>
-          <label class="form-label full">Username<input class="field" name="username" value="admin" autocomplete="username" required /></label>
-          <label class="form-label full">Password<input class="field" type="password" name="password" autocomplete="current-password" required /></label>
-          <p class="error-text full" data-login-error ${message ? "" : "hidden"}>${escapeHtml(message || "")}</p>
-          <button class="button button-primary full" type="submit" data-login-submit>Sign in to the store</button>
-        </form>`}
-        <a class="text-link" href="/" style="margin-top:18px">← Return to the shop</a>
-      </div></section>
-    </main>`, { admin: true });
-  headerActions();
-  document.querySelector("[data-admin-login]")?.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const submit = document.querySelector("[data-login-submit]");
-    const error = document.querySelector("[data-login-error]");
-    const values = Object.fromEntries(new FormData(form).entries());
-    submit.disabled = true;
-    submit.textContent = "Signing in…";
-    error.hidden = true;
-    try {
-      await api("/api/admin/login", { method: "POST", body: values });
-      drawAdmin("products");
-    } catch (loginError) {
-      error.textContent = loginError.message || "Sign-in was not successful.";
-      error.hidden = false;
-      submit.disabled = false;
-      submit.textContent = "Sign in to the store";
+  // ---------- Render: Admin ----------
+  function renderAdmin() {
+    if (!state.adminSession) {
+      return `
+        ${renderTopbar()}${renderHeader()}${renderNav()}
+        <main class="container">
+          <div class="ppk-admin-login-wrap">
+            <div class="ppk-panel">
+              <h2>Admin sign in</h2>
+              <p class="ppk-panel-copy">Enter your administrator credentials.</p>
+              <form id="admin-login-form">
+                <label class="ppk-label">Username
+                  <input class="ppk-field" name="username" value="admin" autocomplete="username" />
+                </label>
+                <label class="ppk-label" style="margin-top:10px;">Password
+                  <input class="ppk-field" name="password" type="password" autocomplete="current-password" />
+                </label>
+                ${
+                  state.adminLoginError
+                    ? `<div class="ppk-notice error">${escapeHtml(state.adminLoginError)}</div>`
+                    : ""
+                }
+                <button class="ppk-btn ppk-btn-primary ppk-btn-block" type="submit" style="margin-top:14px;">
+                  Sign in
+                </button>
+              </form>
+              ${
+                state.adminSession && state.adminSession.configured === false
+                  ? `<div class="ppk-notice warning" style="margin-top:14px;">
+                      Admin access isn't configured yet. Add a strong <code>ADMIN_PASSWORD</code> through project secrets.
+                    </div>`
+                  : ""
+              }
+            </div>
+          </div>
+        </main>
+        ${renderFooter()}
+      `;
     }
-  });
-}
 
-function adminTabs(active) {
-  const tabs = [
-    ["products", "Products"],
-    ["orders", "Orders"],
-    ["appearance", "Appearance"],
-    ["analytics", "Visitor analytics"],
-  ];
-  return tabs.map(([id, label]) => `<button class="admin-tab ${active === id ? "active" : ""}" type="button" data-admin-tab="${id}">${label}</button>`).join("");
-}
+    return `
+      ${renderTopbar()}${renderHeader()}${renderNav()}
+      <main class="container ppk-admin-page">
+        <div class="ppk-admin-heading">
+          <h1>Store admin</h1>
+          <button class="ppk-btn" id="admin-logout-btn">Sign out</button>
+        </div>
+        <div class="ppk-admin-layout">
+          <nav class="ppk-admin-nav">
+            ${["products", "orders", "analytics", "settings"]
+              .map(
+                (t) => `
+              <button class="ppk-admin-tab ${
+                state.adminTab === t ? "active" : ""
+              }" data-admin-tab="${t}">
+                ${
+                  { products: "📦 Products", orders: "🧾 Orders", analytics: "📊 Analytics", settings: "⚙️ Settings" }[t]
+                }
+              </button>`
+              )
+              .join("")}
+          </nav>
+          <section class="ppk-admin-content">
+            ${
+              state.adminTab === "products"
+                ? renderAdminProducts()
+                : state.adminTab === "orders"
+                ? renderAdminOrders()
+                : state.adminTab === "analytics"
+                ? renderAdminAnalytics()
+                : renderAdminSettings()
+            }
+          </section>
+        </div>
+      </main>
+      ${renderFooter()}
+    `;
+  }
 
-async function drawAdmin(tab, editing = null, notice = "") {
-  app.innerHTML = shell(`
-    <main class="wrap admin-page">
-      <div class="admin-heading"><div><p class="eyebrow">Store management</p><h1>Good to see you.</h1><p class="panel-copy">Manage the catalogue and keep an eye on the store.</p></div><button type="button" class="button button-secondary" data-admin-logout>Sign out</button></div>
-      <div class="admin-layout"><nav class="admin-nav" aria-label="Store administration">${adminTabs(tab)}</nav><section class="admin-content" data-admin-content><div class="loading-block">Loading store data…</div></section></div>
-    </main>`, { admin: true });
-  headerActions();
-  document.querySelector("[data-admin-logout]")?.addEventListener("click", async () => {
-    try { await api("/api/admin/logout", { method: "POST" }); } catch {}
-    showAdminLogin();
-  });
-  document.querySelectorAll("[data-admin-tab]").forEach((button) => button.addEventListener("click", () => drawAdmin(button.dataset.adminTab, null, notice)));
-
-  const content = document.querySelector("[data-admin-content]");
-  if (tab === "products") {
-    let products;
-    try { products = await api("/api/admin/products"); }
-    catch (error) { content.innerHTML = `<div class="panel"><p class="error-text">${escapeHtml(error.message)}</p></div>`; return; }
-    content.innerHTML = `
-      <div class="panel">
-        <div class="admin-title-row"><div><h2>Laptop catalogue</h2><p class="panel-copy">${products.length} listed models</p></div><button class="button button-primary button-small" type="button" data-new-product>Add a laptop</button></div>
-        ${notice ? `<div class="notice success" style="margin-bottom:13px">${escapeHtml(notice)}</div>` : ""}
-        ${products.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Laptop</th><th>Category</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead><tbody>${products.map((product) => `<tr><td><div class="admin-product"><img src="${escapeHtml(safeImage(product.images?.[0]))}" alt="" data-fallback /><span>${escapeHtml(product.name)}</span></div></td><td>${escapeHtml(product.category)}</td><td>${money(product.price)}</td><td>${product.stock}</td><td><div class="admin-actions"><button class="button button-secondary button-small" type="button" data-edit-product="${escapeHtml(product.id)}">Edit</button><button class="button button-danger button-small" type="button" data-delete-product="${escapeHtml(product.id)}">Delete</button></div></td></tr>`).join("")}</tbody></table></div>` : '<div class="empty-state">No products yet. Add a laptop to start the catalogue.</div>'}
+  function renderAdminProducts() {
+    return `
+      <div class="ppk-panel">
+        <div class="ppk-section-head">
+          <h2>Products</h2>
+          <button class="ppk-btn ppk-btn-primary ppk-btn-sm" id="admin-new-product-btn">+ New product</button>
+        </div>
+        <div class="ppk-admin-table-wrap">
+          <table class="ppk-admin-table">
+            <thead>
+              <tr>
+                <th>Product</th>
+                <th>Category</th>
+                <th>Price</th>
+                <th>Stock</th>
+                <th>Featured</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                state.adminProducts.length
+                  ? state.adminProducts
+                      .map(
+                        (p) => `
+                  <tr>
+                    <td>
+                      <div class="ppk-admin-product">
+                        <img src="${escapeHtml(safeImage(p.images?.[0]))}" alt="" />
+                        <span>${escapeHtml(p.name)}</span>
+                      </div>
+                    </td>
+                    <td>${escapeHtml(p.category)}</td>
+                    <td>${nowMoney(p.price)}</td>
+                    <td>${p.stock}</td>
+                    <td>${p.featured ? "Yes" : "No"}</td>
+                    <td>
+                      <button class="ppk-btn ppk-btn-sm" data-admin-edit-product="${escapeHtml(p.id)}">Edit</button>
+                      <button class="ppk-btn ppk-btn-sm ppk-btn-danger" data-admin-delete-product="${escapeHtml(
+                        p.id
+                      )}">Delete</button>
+                    </td>
+                  </tr>
+                `
+                      )
+                      .join("")
+                  : `<tr><td colspan="6"><div class="ppk-empty">No products yet.</div></td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+        ${renderAdminProductEditor()}
       </div>
-      <section class="panel product-editor" id="product-editor">
-        <div class="admin-title-row"><div><h2>${editing ? "Edit laptop" : "Add a laptop"}</h2><p class="panel-copy">Add clear details and at least one useful product photo.</p></div>${editing ? '<button type="button" class="button button-secondary button-small" data-cancel-edit>Cancel edit</button>' : ""}</div>
-        <form class="editor-grid" data-product-form>
-          <label class="form-label">Laptop name<input class="field" name="name" required maxlength="120" value="${escapeHtml(editing?.name || "")}" /></label>
-          <label class="form-label">Brand<input class="field" name="brand" required maxlength="80" value="${escapeHtml(editing?.brand || "Laptop Place Kenya Select")}" /></label>
-          <label class="form-label">Category<input class="field" name="category" required maxlength="50" value="${escapeHtml(editing?.category || "")}" /></label>
-          <label class="form-label">Price in KES<input class="field" name="price" type="number" min="0" step="1" required value="${escapeHtml(editing?.price ?? "")}" /></label>
-          <label class="form-label">Available stock<input class="field" name="stock" type="number" min="0" step="1" required value="${escapeHtml(editing?.stock ?? 0)}" /></label>
-          <label class="form-label full">Short description<textarea class="textarea-field" name="description" maxlength="1200" required>${escapeHtml(editing?.description || "")}</textarea></label>
-          <label class="form-label full">Image paths, one per line<textarea class="textarea-field" name="images" placeholder="/images/laptop-silver.jpg">${escapeHtml((editing?.images || []).join("\n"))}</textarea></label>
-          <label class="form-label full">Upload a laptop photo<input class="field" type="file" accept="image/jpeg,image/png,image/webp" data-image-upload /></label>
-          <p class="small-muted full" data-upload-status>Images may be JPG, PNG, or WebP, up to 8 MB. Uploaded images are saved to the app’s uploads folder.</p>
-          <label class="form-label full">Specifications, one label: value per line<textarea class="textarea-field" name="specs" placeholder="Screen: 14 inch&#10;Processor: Intel Core Ultra 5&#10;Memory: 16 GB">${escapeHtml(Object.entries(editing?.specs || {}).map(([key, value]) => `${key}: ${value}`).join("\n"))}</textarea></label>
-          <label class="form-label full"><span><input name="featured" type="checkbox" ${editing?.featured ? "checked" : ""} /> Feature this laptop in the showroom</span></label>
-          <p class="error-text full" data-product-error hidden></p>
-          <button class="button button-primary full" type="submit" data-save-product>${editing ? "Save laptop changes" : "Add laptop to the shop"}</button>
+    `;
+  }
+
+  function renderAdminProductEditor() {
+    if (!state.adminEditing) return "";
+    const p = state.adminEditing;
+    return `
+      <div class="ppk-panel" id="product-editor-panel" style="margin-top:16px;">
+        <h2>${p.id ? "Edit product" : "New product"}</h2>
+        <form id="product-editor-form">
+          <div class="ppk-editor-grid">
+            <label class="ppk-label">Name
+              <input class="ppk-field" name="name" value="${escapeHtml(p.name || "")}" required />
+            </label>
+            <label class="ppk-label">Brand
+              <input class="ppk-field" name="brand" value="${escapeHtml(p.brand || "")}" required />
+            </label>
+            <label class="ppk-label">Category
+              <input class="ppk-field" name="category" value="${escapeHtml(p.category || "")}" required />
+            </label>
+            <label class="ppk-label">Price (KES)
+              <input class="ppk-field" name="price" type="number" min="0" step="1" value="${
+                p.price ?? ""
+              }" required />
+            </label>
+            <label class="ppk-label">Stock
+              <input class="ppk-field" name="stock" type="number" min="0" step="1" value="${
+                p.stock ?? 0
+              }" required />
+            </label>
+            <label class="ppk-label">Featured
+              <select class="ppk-select" name="featured">
+                <option value="false" ${p.featured ? "" : "selected"}>No</option>
+                <option value="true" ${p.featured ? "selected" : ""}>Yes</option>
+              </select>
+            </label>
+            <label class="ppk-label ppk-label-full">Description
+              <textarea class="ppk-textarea" name="description" required>${escapeHtml(
+                p.description || ""
+              )}</textarea>
+            </label>
+            <label class="ppk-label ppk-label-full">Image URLs (one per line)
+              <textarea class="ppk-textarea" name="images" placeholder="/images/laptop-silver.jpg">${escapeHtml(
+                (p.images || []).join("\n")
+              )}</textarea>
+            </label>
+            <label class="ppk-label ppk-label-full">Specs (JSON)
+              <textarea class="ppk-textarea" name="specs" placeholder='{"Screen":"14 inch"}'>${escapeHtml(
+                JSON.stringify(p.specs || {}, null, 2)
+              )}</textarea>
+            </label>
+          </div>
+          <div style="margin-top:14px; display:flex; gap:10px; flex-wrap:wrap;">
+            <button class="ppk-btn ppk-btn-primary" type="submit">${
+              p.id ? "Save changes" : "Create product"
+            }</button>
+            <button class="ppk-btn" type="button" id="product-editor-cancel">Cancel</button>
+          </div>
         </form>
-      </section>`;
-    reportImageFailures();
-    document.querySelector("[data-new-product]")?.addEventListener("click", () => {
-      document.querySelector("[data-product-form]")?.reset();
-      document.querySelector("#product-editor")?.scrollIntoView({ behavior: "smooth" });
-      document.querySelector('[name="name"]')?.focus();
-    });
-    document.querySelector("[data-cancel-edit]")?.addEventListener("click", () => drawAdmin("products"));
-    document.querySelectorAll("[data-edit-product]").forEach((button) => button.addEventListener("click", () => {
-      const product = products.find((item) => item.id === button.dataset.editProduct);
-      drawAdmin("products", product);
-      window.setTimeout(() => document.querySelector("#product-editor")?.scrollIntoView({ behavior: "smooth" }), 40);
-    }));
-    document.querySelectorAll("[data-delete-product]").forEach((button) => button.addEventListener("click", async () => {
-      const product = products.find((item) => item.id === button.dataset.deleteProduct);
-      if (!product || !window.confirm(`Delete ${product.name} from the catalogue?`)) return;
-      try {
-        await api(`/api/admin/products/${encodeURIComponent(product.id)}`, { method: "DELETE" });
-        toast("Laptop removed from the catalogue.");
-        drawAdmin("products");
-      } catch (error) { toast(error.message); }
-    }));
-    document.querySelector("[data-image-upload]")?.addEventListener("change", async (event) => {
-      const file = event.currentTarget.files?.[0];
-      if (!file) return;
-      const status = document.querySelector("[data-upload-status]");
-      status.textContent = "Uploading image…";
-      const data = new FormData();
-      data.append("image", file);
-      try {
-        const result = await api("/api/admin/images", { method: "POST", body: data });
-        const field = document.querySelector('[name="images"]');
-        field.value = `${field.value.trim()}${field.value.trim() ? "\n" : ""}${result.url}`;
-        status.textContent = "Image uploaded. Its path has been added to the laptop.";
-      } catch (error) {
-        status.textContent = error.message || "Image upload failed.";
-      }
-      event.currentTarget.value = "";
-    });
-    document.querySelector("[data-product-form]")?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const values = Object.fromEntries(new FormData(form).entries());
-      const payload = {
-        name: values.name,
-        brand: values.brand,
-        category: values.category,
-        price: Number(values.price),
-        description: values.description,
-        stock: Number(values.stock),
-        featured: form.elements.featured.checked,
-        images: String(values.images || "").split(/\r?\n/).map((value) => value.trim()).filter(Boolean),
-        specs: parseSpecs(values.specs),
-      };
-      const error = document.querySelector("[data-product-error]");
-      const save = document.querySelector("[data-save-product]");
-      error.hidden = true;
-      save.disabled = true;
-      save.textContent = "Saving laptop…";
-      try {
-        if (editing) {
-          await api(`/api/admin/products/${encodeURIComponent(editing.id)}`, { method: "PATCH", body: payload });
-        } else {
-          await api("/api/admin/products", { method: "POST", body: payload });
-        }
-        toast(editing ? "Laptop details saved." : "Laptop added to the shop.");
-        drawAdmin("products");
-      } catch (saveError) {
-        error.textContent = saveError.message || "The laptop could not be saved.";
-        error.hidden = false;
-        save.disabled = false;
-        save.textContent = editing ? "Save laptop changes" : "Add laptop to the shop";
-      }
-    });
-  } else if (tab === "orders") {
-    let orders;
-    try { orders = await api("/api/admin/orders"); }
-    catch (error) { content.innerHTML = `<div class="panel"><p class="error-text">${escapeHtml(error.message)}</p></div>`; return; }
-    const paidOrders = orders.filter((order) => String(order.paymentStatus).toLowerCase() === "paid");
-    const collected = paidOrders.reduce((sum, order) => sum + Number(order.total || 0), 0);
-    const awaitingPayment = orders.filter((order) =>
-      ["unpaid", "pending", "starting", "unknown"].includes(String(order.paymentStatus).toLowerCase()),
-    ).length;
-    const paymentLabels = {
-      paid: "Paid",
-      pending: "Awaiting M-Pesa",
-      starting: "Starting",
-      failed: "Failed",
-      unknown: "Check payment",
-      unpaid: "Unpaid",
-    };
-    const paymentMethodLabels = { mpesa: "M-Pesa", offline: "Cash on delivery" };
-    content.innerHTML = `<div class="panel"><div class="admin-title-row"><div><h2>Guest orders</h2><p class="panel-copy">Orders, payment methods, receipts, and offline payment confirmations.</p></div><button class="button button-secondary button-small" type="button" data-refresh-admin>Refresh</button></div>
-      <div class="payment-summary">
-        <div class="payment-metric metric-orders"><span>All orders</span><strong>${orders.length}</strong></div>
-        <div class="payment-metric metric-paid"><span>Paid orders</span><strong>${paidOrders.length}</strong></div>
-        <div class="payment-metric metric-collected"><span>Collected</span><strong>${money(collected)}</strong></div>
-        <div class="payment-metric metric-awaiting"><span>Awaiting payment</span><strong>${awaitingPayment}</strong></div>
       </div>
-      <p class="small-muted payment-dashboard-note">M-Pesa is confirmed with Tuma. Cash-on-delivery orders count as paid only after staff records the cash in this dashboard.</p>
-      ${orders.length ? `<div class="admin-table-wrap"><table class="admin-table order-admin-table"><thead><tr><th>Reference</th><th>Customer</th><th>Contact</th><th>Items</th><th>Total</th><th>Method</th><th>Payment</th><th>Update</th></tr></thead><tbody>${orders.map((order) => {
-        const status = String(order.paymentStatus || "unpaid").toLowerCase();
-        const badgeStatus = Object.hasOwn(paymentLabels, status) ? status : "unpaid";
-        const method = String(order.paymentMethod || "mpesa").toLowerCase();
-        const offline = method === "offline";
-        return `<tr><td><strong>${escapeHtml(order.reference)}</strong><br /><span class="small-muted">${escapeHtml(order.status)}</span></td><td>${escapeHtml(order.name)}<br /><span class="small-muted">${escapeHtml(order.deliveryAddress)}</span></td><td>${escapeHtml(order.email)}<br />${escapeHtml(order.phone)}</td><td>${(order.items || []).map((item) => `${escapeHtml(item.productId)} × ${Number(item.quantity)}`).join("<br />")}</td><td>${money(order.total)}</td><td><span class="payment-method-tag method-${offline ? "offline" : "mpesa"}">${paymentMethodLabels[method] || "M-Pesa"}</span></td><td><span class="payment-status status-${badgeStatus}">${paymentLabels[badgeStatus]}</span>${order.mpesaReceipt ? `<span class="payment-receipt">Receipt ${escapeHtml(order.mpesaReceipt)}</span>` : ""}</td><td>${offline ? `<button class="button ${status === "paid" ? "button-secondary" : "button-primary"} button-small" type="button" data-manual-payment="${escapeHtml(order.reference)}" data-payment-status="${status === "paid" ? "unpaid" : "paid"}">${status === "paid" ? "Mark unpaid" : "Mark paid"}</button>` : '<span class="small-muted">Automatic</span>'}</td></tr>`;
-      }).join("")}</tbody></table></div>` : '<div class="empty-state">No guest orders have been placed yet.</div>'}</div>`;
-    document.querySelector("[data-refresh-admin]")?.addEventListener("click", () => drawAdmin("orders"));
-    document.querySelectorAll("[data-manual-payment]").forEach((button) => button.addEventListener("click", async () => {
-      const reference = button.dataset.manualPayment;
-      const paymentStatus = button.dataset.paymentStatus;
-      const explanation = paymentStatus === "paid"
-        ? `Confirm you received offline payment for order ${reference}?`
-        : `Remove the paid status for order ${reference}?`;
-      if (!window.confirm(explanation)) return;
-      button.disabled = true;
-      try {
-        await api(`/api/admin/orders/${encodeURIComponent(reference)}/payment`, {
-          method: "PUT",
-          body: { paymentStatus },
-        });
-        toast(paymentStatus === "paid" ? "Offline payment recorded." : "Order payment marked unpaid.");
-        drawAdmin("orders");
-      } catch (paymentError) {
-        toast(paymentError.message || "Payment status could not be updated.");
-        button.disabled = false;
-      }
-    }));
-  } else if (tab === "appearance") {
-    let settings;
-    try { settings = await api("/api/settings"); }
-    catch (error) { content.innerHTML = `<div class="panel"><p class="error-text">${escapeHtml(error.message)}</p></div>`; return; }
-    content.innerHTML = `<div class="panel"><h2 class="panel-title">Store appearance.</h2><p class="panel-copy">Choose the main accent used for links, primary actions, and key highlights.</p><form data-theme-form><div class="color-control"><input type="color" name="accentColor" value="${escapeHtml(settings.accentColor || accentColor)}" aria-label="Choose store accent color" /><span class="small-muted" data-color-label>${escapeHtml(settings.accentColor || accentColor)}</span></div><p class="notice" style="margin-top:17px">The showroom now uses indigo, teal, coral, and gold accents. This setting updates the primary accent across the public storefront.</p><button class="button button-primary" type="submit" style="margin-top:16px">Save appearance</button><p class="error-text" data-theme-error hidden></p></form></div>`;
-    document.querySelector('[name="accentColor"]')?.addEventListener("input", (event) => {
-      accentColor = event.currentTarget.value;
-      document.documentElement.style.setProperty("--accent", accentColor);
-      document.documentElement.style.setProperty("--accent-dark", accentColor);
-      document.querySelector("[data-color-label]").textContent = accentColor;
-    });
-    document.querySelector("[data-theme-form]")?.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const error = document.querySelector("[data-theme-error]");
-      try {
-        const saved = await api("/api/admin/settings", { method: "PUT", body: { accentColor } });
-        accentColor = saved.accentColor;
-        document.documentElement.style.setProperty("--accent", accentColor);
-        document.documentElement.style.setProperty("--accent-dark", accentColor);
-        toast("Store appearance saved.");
-      } catch (saveError) {
-        error.textContent = saveError.message || "The color could not be saved.";
-        error.hidden = false;
-      }
-    });
-  } else if (tab === "analytics") {
-    let analytics;
-    try { analytics = await api("/api/admin/analytics"); }
-    catch (error) { content.innerHTML = `<div class="panel"><p class="error-text">${escapeHtml(error.message)}</p></div>`; return; }
-    const maximum = Math.max(1, ...analytics.topPages.map((page) => Number(page.views)));
-    content.innerHTML = `<div class="panel"><div class="admin-title-row"><div><h2>Anonymous visitor activity</h2><p class="panel-copy">Page counts are retained for 90 days. This report does not identify people.</p></div><button class="button button-secondary button-small" type="button" data-refresh-admin>Refresh</button></div>
-      <div class="analytics-cards"><div class="metric-card"><span class="metric-label">Page views</span><strong class="metric-value">${Number(analytics.totalVisits).toLocaleString()}</strong></div><div class="metric-card"><span class="metric-label">Anonymous visitors</span><strong class="metric-value">${Number(analytics.uniqueVisitors).toLocaleString()}</strong></div></div>
-      <h3 class="product-meta">Most viewed pages</h3>
-      ${analytics.topPages.length ? `<div class="bar-list">${analytics.topPages.map((page) => `<div class="bar-row"><span>${escapeHtml(page.path)}</span><span class="bar-track"><span class="bar-fill" style="display:block;width:${Math.max(4, Number(page.views) / maximum * 100)}%"></span></span><strong>${Number(page.views)}</strong></div>`).join("")}</div>` : '<div class="empty-state">No page visits recorded yet.</div>'}
-      <h3 class="product-meta" style="margin-top:24px">Recent page views</h3>
-      ${analytics.recentVisits.length ? `<div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Anonymous visitor</th><th>Page</th><th>Time</th></tr></thead><tbody>${analytics.recentVisits.map((visit) => `<tr><td>${escapeHtml(visit.visitor)}</td><td>${escapeHtml(visit.path)}</td><td>${escapeHtml(new Date(visit.visitedAt).toLocaleString())}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty-state">Recent visits will appear here as people browse the shop.</div>'}
-      <p class="notice" style="margin-top:16px">No names, email addresses, IP addresses, or device fingerprints are collected for this analytics view.</p>
-    </div>`;
-    document.querySelector("[data-refresh-admin]")?.addEventListener("click", () => drawAdmin("analytics"));
+    `;
   }
-}
 
-async function start() {
-  try {
-    const settings = await api("/api/settings");
-    if (/^#[0-9a-f]{6}$/i.test(settings.accentColor || "")) {
-      accentColor = settings.accentColor;
-      document.documentElement.style.setProperty("--accent", accentColor);
-      document.documentElement.style.setProperty("--accent-dark", accentColor);
+  function renderAdminOrders() {
+    return `
+      <div class="ppk-panel">
+        <div class="ppk-section-head"><h2>Orders</h2></div>
+        <div class="ppk-metrics">
+          <div class="ppk-metric"><span>Total orders</span><strong>${state.adminOrders.length}</strong></div>
+          <div class="ppk-metric"><span>Paid</span><strong>${state.adminOrders.filter((o) => o.paymentStatus === "paid").length}</strong></div>
+          <div class="ppk-metric"><span>Unpaid</span><strong>${state.adminOrders.filter((o) => o.paymentStatus !== "paid").length}</strong></div>
+        </div>
+        <div class="ppk-admin-table-wrap">
+          <table class="ppk-admin-table">
+            <thead>
+              <tr>
+                <th>Reference</th>
+                <th>Customer</th>
+                <th>Items</th>
+                <th>Total</th>
+                <th>Method</th>
+                <th>Payment</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                state.adminOrders.length
+                  ? state.adminOrders
+                      .map(
+                        (o) => `
+                  <tr>
+                    <td><code>${escapeHtml(o.reference)}</code></td>
+                    <td>
+                      <div>${escapeHtml(o.name)}</div>
+                      <div class="ppk-order-meta">${escapeHtml(o.email)}</div>
+                    </td>
+                    <td>${o.items.length} item${o.items.length === 1 ? "" : "s"}</td>
+                    <td>${nowMoney(o.total)}</td>
+                    <td><span class="ppk-method-tag">${escapeHtml(o.paymentMethod)}</span></td>
+                    <td>
+                      <span class="ppk-status-pill ppk-status-${escapeHtml(
+                        (o.paymentStatus || "").toLowerCase()
+                      )}">${escapeHtml(o.paymentStatus)}</span>
+                    </td>
+                    <td>
+                      ${
+                        o.paymentMethod === "offline"
+                          ? `<button class="ppk-btn ppk-btn-sm" data-admin-toggle-payment="${escapeHtml(
+                              o.reference
+                            )}" data-current="${escapeHtml(o.paymentStatus)}">
+                              ${o.paymentStatus === "paid" ? "Mark unpaid" : "Mark paid"}
+                            </button>`
+                          : ""
+                      }
+                    </td>
+                  </tr>
+                `
+                      )
+                      .join("")
+                  : `<tr><td colspan="7"><div class="ppk-empty">No orders yet.</div></td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminAnalytics() {
+    const a = state.adminAnalytics;
+    if (!a) return `<div class="ppk-panel"><div class="ppk-empty">Loading analytics…</div></div>`;
+    return `
+      <div class="ppk-panel">
+        <div class="ppk-section-head"><h2>Analytics</h2></div>
+        <div class="ppk-metrics">
+          <div class="ppk-metric"><span>Total visits</span><strong>${a.totalVisits}</strong></div>
+          <div class="ppk-metric"><span>Unique visitors</span><strong>${a.uniqueVisitors}</strong></div>
+        </div>
+        <h3 style="font-size:14px; margin:16px 0 8px;">Top pages</h3>
+        <div class="ppk-admin-table-wrap">
+          <table class="ppk-admin-table">
+            <thead><tr><th>Path</th><th>Views</th></tr></thead>
+            <tbody>
+              ${
+                a.topPages.length
+                  ? a.topPages
+                      .map(
+                        (p) => `<tr><td><code>${escapeHtml(p.path)}</code></td><td>${p.views}</td></tr>`
+                      )
+                      .join("")
+                  : `<tr><td colspan="2"><div class="ppk-empty">No page visits yet.</div></td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAdminSettings() {
+    const accent = state.adminSettings?.accentColor || state.settings.accentColor;
+    return `
+      <div class="ppk-panel">
+        <div class="ppk-section-head"><h2>Store settings</h2></div>
+        <form id="admin-settings-form">
+          <label class="ppk-label">Accent color
+            <input type="color" name="accentColor" value="${escapeHtml(accent)}" style="width:70px;height:42px;padding:3px;border:1px solid var(--ppk-border);border-radius:6px;background:#fff;" />
+          </label>
+          <button class="ppk-btn ppk-btn-primary" type="submit" style="margin-top:14px;">Save settings</button>
+        </form>
+      </div>
+    `;
+  }
+
+  // ---------- Master render ----------
+  function render() {
+    if (state.route === "/checkout") {
+      app.innerHTML = renderCheckout();
+    } else if (state.route.startsWith("/product/")) {
+      app.innerHTML = renderDetail();
+      loadSimilarProducts();
+      scrollAssistantToBottom();
+    } else if (state.route === "/admin") {
+      app.innerHTML = renderAdmin();
+    } else {
+      app.innerHTML = renderHome();
     }
-  } catch {}
-  trackCurrentPage();
+    attachCommonListeners();
+  }
 
-  const path = window.location.pathname;
-  if (path === "/admin" || path === "/admin/") return showAdmin();
-  if (path === "/checkout" || path === "/checkout/") return showCheckout();
-  if (path.startsWith("/product/")) return showProduct(decodeURIComponent(path.slice("/product/".length)));
-  return showHome();
-}
+  // ---------- Data loading ----------
+  async function loadInitial() {
+    try {
+      const [products, settings] = await Promise.all([
+        api("/api/products"),
+        api("/api/settings"),
+      ]);
+      state.products = products;
+      state.settings = settings;
+      applyAccentColor(settings.accentColor || "#2469c9");
+      applyFilters();
+      trackVisit(location.pathname);
+    } catch (err) {
+      console.error(err);
+      app.innerHTML = `<div class="page-loading"><span>Could not load the showroom. Please refresh.</span></div>`;
+      return;
+    }
+    handleRoute();
+  }
 
-start();
+  async function loadProductDetail() {
+    try {
+      const product = await api(`/api/products/${encodeURIComponent(state.productId)}`);
+      state.selectedProduct = product;
+      state.galleryIndex = 0;
+      state.assistantMessages = [];
+      render();
+    } catch (err) {
+      state.selectedProduct = null;
+      render();
+    }
+  }
+
+  async function loadSimilarProducts() {
+    if (!state.productId) return;
+    try {
+      const similar = await api(`/api/products/${encodeURIComponent(state.productId)}/similar`);
+      const grid = document.querySelector("#similar-grid");
+      if (!grid) return;
+      grid.innerHTML = similar.length
+        ? similar.map(renderProductCard).join("")
+        : `<div class="ppk-empty">No similar laptops found.</div>`;
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function applyFilters() {
+    const search = (state.search || "").toLowerCase().trim();
+    const category = (state.category || "").toLowerCase().trim();
+    state.filteredProducts = state.products.filter((p) => {
+      const haystack = [
+        p.name,
+        p.brand,
+        p.category,
+        p.description,
+        ...Object.values(p.specs || {}),
+      ]
+        .join(" ")
+        .toLowerCase();
+      const matchesSearch = !search || haystack.includes(search);
+      const matchesCategory = !category || (p.category || "").toLowerCase() === category;
+      return matchesSearch && matchesCategory;
+    });
+    state.gridTitle = search || category ? "Search results" : "This Week's Best-sellers";
+  }
+
+  function applyAccentColor(color) {
+    if (!/^#[0-9a-fA-F]{6}$/.test(color)) return;
+    document.documentElement.style.setProperty("--ppk-accent", color);
+    document.documentElement.style.setProperty("--accent", color);
+  }
+
+  async function trackVisit(path) {
+    try {
+      await api("/api/track", {
+        method: "POST",
+        body: JSON.stringify({ visitorId: state.visitorId, path }),
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function scrollAssistantToBottom() {
+    const box = document.querySelector("#assistant-messages");
+    if (box) box.scrollTop = box.scrollHeight;
+  }
+
+  // ---------- Event listeners ----------
+  let listenersAttached = false;
+
+  function attachCommonListeners() {
+    if (listenersAttached) return;
+    listenersAttached = true;
+
+    document.addEventListener("click", handleGlobalClick);
+    document.addEventListener("submit", handleGlobalSubmit);
+    document.addEventListener("input", handleGlobalInput);
+    window.addEventListener("beforeunload", () => {});
+  }
+
+  function handleGlobalClick(e) {
+    const nav = e.target.closest("[data-nav]");
+    if (nav) {
+      e.preventDefault();
+      navigate(nav.dataset.nav);
+      return;
+    }
+
+    const scrollEl = e.target.closest("[data-scroll]");
+    if (scrollEl) {
+      e.preventDefault();
+      document.getElementById(scrollEl.dataset.scroll)?.scrollIntoView({ behavior: "smooth" });
+      return;
+    }
+
+    const catBtn = e.target.closest("[data-category]");
+    if (catBtn) {
+      e.preventDefault();
+      state.category = catBtn.dataset.category || "";
+      applyFilters();
+      render();
+      return;
+    }
+
+    if (e.target.closest("#add-to-cart-btn")) {
+      const qty = Number(document.querySelector("#qty-input")?.value || 1);
+      addToCart(state.productId, qty);
+      return;
+    }
+    if (e.target.closest("#buy-now-btn")) {
+      const qty = Number(document.querySelector("#qty-input")?.value || 1);
+      addToCart(state.productId, qty);
+      navigate("/checkout");
+      return;
+    }
+    if (e.target.closest("#qty-dec")) {
+      const input = document.querySelector("#qty-input");
+      input.value = Math.max(1, Number(input.value) - 1);
+      return;
+    }
+    if (e.target.closest("#qty-inc")) {
+      const input = document.querySelector("#qty-input");
+      const max = Number(input.max || 99);
+      input.value = Math.min(max, Number(input.value) + 1);
+      return;
+    }
+    if (e.target.closest("#gallery-prev")) {
+      const imgs = state.selectedProduct.images || [];
+      state.galleryIndex = (state.galleryIndex - 1 + imgs.length) % imgs.length;
+      render();
+      return;
+    }
+    if (e.target.closest("#gallery-next")) {
+      const imgs = state.selectedProduct.images || [];
+      state.galleryIndex = (state.galleryIndex + 1) % imgs.length;
+      render();
+      return;
+    }
+    const thumb = e.target.closest("[data-gallery-index]");
+    if (thumb) {
+      state.galleryIndex = Number(thumb.dataset.galleryIndex);
+      render();
+      return;
+    }
+
+    const dec = e.target.closest("[data-cart-dec]");
+    if (dec) {
+      const item = state.cart.find((i) => i.productId === dec.dataset.cartDec);
+      if (item) updateCartQty(item.productId, item.quantity - 1);
+      return;
+    }
+    const inc = e.target.closest("[data-cart-inc]");
+    if (inc) {
+      const item = state.cart.find((i) => i.productId === inc.dataset.cartInc);
+      if (item) updateCartQty(item.productId, item.quantity + 1);
+      return;
+    }
+    const rem = e.target.closest("[data-cart-remove]");
+    if (rem) {
+      removeFromCart(rem.dataset.cartRemove);
+      return;
+    }
+    if (e.target.closest("#pay-now-btn")) {
+      payWithMpesa();
+      return;
+    }
+    if (e.target.closest("#check-payment-btn")) {
+      checkPaymentStatus();
+      return;
+    }
+
+    // Admin nav
+    const adminTab = e.target.closest("[data-admin-tab]");
+    if (adminTab) {
+      state.adminTab = adminTab.dataset.adminTab;
+      loadAdminTab();
+      return;
+    }
+    if (e.target.closest("#admin-logout-btn")) {
+      adminLogout();
+      return;
+    }
+    if (e.target.closest("#admin-new-product-btn")) {
+      state.adminEditing = { name: "", brand: "", category: "", price: 0, stock: 0, description: "", images: [], specs: {}, featured: false };
+      render();
+      return;
+    }
+    const editBtn = e.target.closest("[data-admin-edit-product]");
+    if (editBtn) {
+      const p = state.adminProducts.find((x) => x.id === editBtn.dataset.adminEditProduct);
+      if (p) {
+        state.adminEditing = { ...p };
+        render();
+      }
+      return;
+    }
+    const delBtn = e.target.closest("[data-admin-delete-product]");
+    if (delBtn) {
+      deleteAdminProduct(delBtn.dataset.adminDeleteProduct);
+      return;
+    }
+    if (e.target.closest("#product-editor-cancel")) {
+      state.adminEditing = null;
+      render();
+      return;
+    }
+    const payToggle = e.target.closest("[data-admin-toggle-payment]");
+    if (payToggle) {
+      toggleOfflinePayment(payToggle.dataset.adminTogglePayment, payToggle.dataset.current);
+      return;
+    }
+  }
+
+  function handleGlobalSubmit(e) {
+    if (e.target.id === "search-form") {
+      e.preventDefault();
+      state.search = document.querySelector("#search-input").value.trim();
+      applyFilters();
+      if (state.route !== "/") {
+        navigate("/");
+      } else {
+        render();
+        document.getElementById("products")?.scrollIntoView({ behavior: "smooth" });
+      }
+      return;
+    }
+
+    if (e.target.id === "checkout-form") {
+      e.preventDefault();
+      submitOrder(e.target);
+      return;
+    }
+
+    if (e.target.id === "assistant-form") {
+      e.preventDefault();
+      askAssistant();
+      return;
+    }
+
+    if (e.target.id === "admin-login-form") {
+      e.preventDefault();
+      adminLogin(e.target);
+      return;
+    }
+
+    if (e.target.id === "product-editor-form") {
+      e.preventDefault();
+      saveProduct(e.target);
+      return;
+    }
+
+    if (e.target.id === "admin-settings-form") {
+      e.preventDefault();
+      saveSettings(e.target);
+      return;
+    }
+  }
+
+  function handleGlobalInput(e) {
+    if (e.target.id === "search-input") {
+      state.search = e.target.value;
+      if (state.route === "/") {
+        applyFilters();
+        const grid = document.querySelector("#products");
+        if (grid) {
+          const html = renderFilterbar() + renderProductGrid(state.filteredProducts, state.gridTitle);
+          grid.outerHTML = html;
+        }
+      }
+    }
+  }
+
+  // ---------- Checkout ----------
+  async function submitOrder(form) {
+    if (state.checkoutSubmitting) return;
+    const data = Object.fromEntries(new FormData(form).entries());
+    if (!state.cart.length) {
+      toast("Your cart is empty.", "error");
+      return;
+    }
+    state.checkoutSubmitting = true;
+    render();
+    try {
+      const body = {
+        name: data.name,
+        email: data.email,
+        phone: data.phone,
+        deliveryAddress: data.deliveryAddress,
+        paymentMethod: data.paymentMethod,
+        items: state.cart.map((i) => ({ productId: i.productId, quantity: i.quantity })),
+      };
+      const order = await api("/api/orders", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      state.orderResult = order;
+      state.paymentStatus = order.paymentStatus;
+      state.paymentMessage =
+        order.paymentMethod === "mpesa"
+          ? "Order placed. Tap 'Pay with M-Pesa' to receive the STK prompt."
+          : "Order placed. We'll contact you for offline payment.";
+      setOrderReference(order.reference);
+      clearCart();
+      state.checkoutSubmitting = false;
+      render();
+    } catch (err) {
+      state.checkoutSubmitting = false;
+      toast(err.message || "Could not place order.", "error");
+      render();
+    }
+  }
+
+  async function payWithMpesa() {
+    if (!state.orderResult) return;
+    state.paymentStatus = "starting";
+    state.paymentMessage = "Sending M-Pesa prompt…";
+    render();
+    try {
+      const res = await api("/api/payments/mpesa", {
+        method: "POST",
+        body: JSON.stringify({ reference: state.orderResult.reference }),
+      });
+      state.paymentStatus = res.paymentStatus;
+      state.paymentMessage =
+        res.message ||
+        (res.paymentStatus === "paid"
+          ? "Payment confirmed."
+          : "Check your phone and approve the M-Pesa prompt.");
+      state.orderResult.paymentStatus = res.paymentStatus;
+      render();
+      if (res.paymentStatus !== "paid") pollPaymentStatus();
+    } catch (err) {
+      state.paymentStatus = "failed";
+      state.paymentMessage = err.message || "Could not start M-Pesa payment.";
+      render();
+    }
+  }
+
+  async function checkPaymentStatus() {
+    if (!state.orderResult) return;
+    try {
+      const res = await api(
+        `/api/orders/${encodeURIComponent(state.orderResult.reference)}/payment`
+      );
+      state.paymentStatus = res.paymentStatus;
+      state.orderResult.paymentStatus = res.paymentStatus;
+      if (res.paymentStatus === "paid") {
+        state.paymentMessage = "Payment confirmed. Thank you!";
+      } else if (res.paymentStatus === "failed") {
+        state.paymentMessage = "Payment failed. You can try again.";
+      } else {
+        state.paymentMessage = "Still waiting for confirmation.";
+      }
+      render();
+    } catch (err) {
+      toast(err.message || "Could not check payment status.", "error");
+    }
+  }
+
+  let pollTimer = null;
+  function pollPaymentStatus() {
+    if (pollTimer) clearInterval(pollTimer);
+    pollTimer = setInterval(async () => {
+      if (!state.orderResult) return clearInterval(pollTimer);
+      try {
+        const res = await api(
+          `/api/orders/${encodeURIComponent(state.orderResult.reference)}/payment`
+        );
+        state.paymentStatus = res.paymentStatus;
+        state.orderResult.paymentStatus = res.paymentStatus;
+        if (res.paymentStatus === "paid") {
+          clearInterval(pollTimer);
+          state.paymentMessage = "Payment confirmed. Thank you!";
+          render();
+        } else if (res.paymentStatus === "failed") {
+          clearInterval(pollTimer);
+          state.paymentMessage = "Payment failed. You can try again.";
+          render();
+        }
+      } catch {
+        /* ignore */
+      }
+    }, 5000);
+  }
+
+  // ---------- Assistant ----------
+  async function askAssistant() {
+    const input = document.querySelector("#assistant-input");
+    const message = (input?.value || "").trim();
+    if (!message || state.assistantLoading) return;
+    state.assistantMessages.push({ role: "user", text: message });
+    state.assistantLoading = true;
+    render();
+    try {
+      const res = await api("/api/assistant/chat", {
+        method: "POST",
+        body: JSON.stringify({ productId: state.productId, message }),
+      });
+      state.assistantMessages.push({ role: "assistant", text: res.reply });
+    } catch (err) {
+      state.assistantMessages.push({
+        role: "assistant",
+        text: err.message || "Could not reach the assistant.",
+        error: true,
+      });
+    }
+    state.assistantLoading = false;
+    render();
+  }
+
+  // ---------- Admin ----------
+  async function initAdmin() {
+    state.adminSession = null;
+    state.adminAuthed = false;
+    state.adminLoginError = "";
+    try {
+      const session = await api("/api/admin/session");
+      state.adminSession = session;
+      state.adminAuthed = Boolean(session.authenticated);
+      if (state.adminAuthed) {
+        await loadAdminTab();
+      } else {
+        render();
+      }
+    } catch (err) {
+      state.adminSession = { configured: true, authenticated: false };
+      render();
+    }
+  }
+
+  async function adminLogin(form) {
+    const data = Object.fromEntries(new FormData(form).entries());
+    state.adminLoginError = "";
+    render();
+    try {
+      await api("/api/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ username: data.username, password: data.password }),
+      });
+      await initAdmin();
+    } catch (err) {
+      state.adminLoginError = err.message || "Sign in failed.";
+      render();
+    }
+  }
+
+  async function adminLogout() {
+    try {
+      await api("/api/admin/logout", { method: "POST", body: "{}" });
+    } catch {
+      /* ignore */
+    }
+    state.adminAuthed = false;
+    state.adminSession = { configured: true, authenticated: false };
+    render();
+  }
+
+  async function loadAdminTab() {
+    state.adminLoading = true;
+    render();
+    try {
+      if (state.adminTab === "products") {
+        state.adminProducts = await api("/api/admin/products");
+      } else if (state.adminTab === "orders") {
+        state.adminOrders = await api("/api/admin/orders");
+      } else if (state.adminTab === "analytics") {
+        state.adminAnalytics = await api("/api/admin/analytics");
+      } else if (state.adminTab === "settings") {
+        state.adminSettings = await api("/api/settings");
+      }
+    } catch (err) {
+      toast(err.message || "Could not load admin data.", "error");
+    }
+    state.adminLoading = false;
+    render();
+  }
+
+  async function saveProduct(form) {
+    const fd = new FormData(form);
+    let specs = {};
+    try {
+      specs = JSON.parse(fd.get("specs") || "{}");
+    } catch {
+      toast("Specs must be valid JSON.", "error");
+      return;
+    }
+    const images = String(fd.get("images") || "")
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const payload = {
+      name: String(fd.get("name") || "").trim(),
+      brand: String(fd.get("brand") || "").trim(),
+      category: String(fd.get("category") || "").trim(),
+      price: Number(fd.get("price") || 0),
+      stock: Number(fd.get("stock") || 0),
+      description: String(fd.get("description") || "").trim(),
+      images,
+      specs,
+      featured: fd.get("featured") === "true",
+    };
+    const isEdit = Boolean(state.adminEditing?.id);
+    try {
+      if (isEdit) {
+        await api(`/api/admin/products/${encodeURIComponent(state.adminEditing.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await api("/api/admin/products", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      }
+      state.adminEditing = null;
+      toast("Product saved.", "success");
+      await loadAdminTab();
+      // Refresh storefront products too
+      try {
+        state.products = await api("/api/products");
+        applyFilters();
+      } catch {
+        /* ignore */
+      }
+    } catch (err) {
+      toast(err.message || "Could not save product.", "error");
+    }
+  }
+
+  async function deleteAdminProduct(id) {
+    if (!confirm("Delete this product?")) return;
+    try {
+      await api(`/api/admin/products/${encodeURIComponent(id)}`, { method: "DELETE" });
+      toast("Product deleted.", "success");
+      await loadAdminTab();
+      state.products = await api("/api/products");
+      applyFilters();
+    } catch (err) {
+      toast(err.message || "Could not delete product.", "error");
+    }
+  }
+
+  async function toggleOfflinePayment(reference, current) {
+    const next = current === "paid" ? "unpaid" : "paid";
+    try {
+      await api(`/api/admin/orders/${encodeURIComponent(reference)}/payment`, {
+        method: "PUT",
+        body: JSON.stringify({ paymentStatus: next }),
+      });
+      toast(`Marked ${next}.`, "success");
+      await loadAdminTab();
+    } catch (err) {
+      toast(err.message || "Could not update payment.", "error");
+    }
+  }
+
+  async function saveSettings(form) {
+    const fd = new FormData(form);
+    try {
+      const res = await api("/api/admin/settings", {
+        method: "PUT",
+        body: JSON.stringify({ accentColor: String(fd.get("accentColor") || "") }),
+      });
+      state.settings.accentColor = res.accentColor;
+      applyAccentColor(res.accentColor);
+      toast("Settings saved.", "success");
+      await loadAdminTab();
+    } catch (err) {
+      toast(err.message || "Could not save settings.", "error");
+    }
+  }
+
+  // ---------- Boot ----------
+  loadInitial();
+})();
