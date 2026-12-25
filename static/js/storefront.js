@@ -109,6 +109,8 @@
   // STATE
   // ============================================================
   const state = {
+   receiptData: null,
+    receiptLoading: false,
     route: "/",
     productId: null,
     products: [],
