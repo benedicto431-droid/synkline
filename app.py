@@ -204,7 +204,6 @@ def initialize_database() -> None:
             )
             """
         )
-        # Brands table (new)
         db.execute(
             """
             CREATE TABLE IF NOT EXISTS brands (
@@ -216,7 +215,6 @@ def initialize_database() -> None:
             )
             """
         )
-        # Impersonation log (new)
         db.execute(
             """
             CREATE TABLE IF NOT EXISTS impersonation_log (
@@ -235,7 +233,6 @@ def initialize_database() -> None:
         if existing == 0:
             for product in SEED_PRODUCTS:
                 _insert_product(db, product)
-        # Seed default brands
         brand_count = db.execute("SELECT COUNT(*) AS count FROM brands").fetchone()["count"]
         if brand_count == 0:
             for idx, name in enumerate(DEFAULT_BRANDS):
@@ -423,7 +420,6 @@ def track_page_visit() -> Any:
     if len(path) > 100:
         path = path[:100]
     salt = app.secret_key or "synkline-local-analytics"
-    # Tag impersonated sessions so analytics can separate admin preview traffic
     if session.get("synkline_impersonating") and session.get("synkline_impersonation_visitor") == visitor_id:
         visitor_hash = hashlib.sha256(f"{salt}:IMPERSONATED:{visitor_id}".encode()).hexdigest()
     else:
@@ -992,8 +988,12 @@ def initiate_mpesa_payment() -> Any:
         return jsonify({"error": "M-Pesa could not be reached. Try again."}), 502
 
     callback_url = os.environ.get("TUMA_CALLBACK_URL", "").strip() or (request.url_root.rstrip("/") + "/api/tuma/callback")
-    # Tuma requires description ≤12 alphanumeric chars, no spaces
     short_desc = re.sub(r"[^A-Za-z0-9]", "", reference)[:12]
+
+    app.logger.info(
+        "Tuma STK payload: amount=%s phone=%s callback=%s desc=%s",
+        amount, phone, callback_url, short_desc,
+    )
 
     try:
         r = requests.post(
@@ -1004,10 +1004,10 @@ def initiate_mpesa_payment() -> Any:
         )
         if r.status_code >= 400:
             sc = int(r.status_code)
+            app.logger.warning("Tuma STK HTTP %s body=%s", sc, r.text[:400])
             new_ps = "unknown" if sc == 408 or sc >= 500 else "failed"
             with get_db() as db:
                 db.execute("UPDATE orders SET payment_status = ?, payment_updated_at = ? WHERE reference = ?", (new_ps, datetime.now(timezone.utc).isoformat(), reference))
-            app.logger.warning("Tuma STK HTTP %s -> %s", sc, new_ps)
             if new_ps == "failed":
                 return jsonify({"error": "Tuma rejected the payment request. Retry."}), 502
             return jsonify({"error": "Tuma server error. Result uncertain — check your phone before retrying."}), 502
