@@ -1,9 +1,6 @@
 /* ============================================================
-   LaptopPlace Kenya — complete storefront CSS
-   Lively, warm, modern aesthetic.
-   All features preserved: hero carousel, compare tray, AI
-   compare, cart drawer, We're Online, WhatsApp/TikTok FAB,
-   admin, checkout, detail page, assistant, responsive.
+   LaptopPlace Kenya — COMPLETE storefront CSS
+   Lively warm aesthetic. Every feature preserved.
    ============================================================ */
 
 :root {
@@ -167,7 +164,6 @@ table { border-collapse: collapse; }
   padding: 14px 0;
 }
 
-/* LOGO */
 .ppk-logo {
   font-size: 22px;
   font-weight: 800;
@@ -198,7 +194,6 @@ table { border-collapse: collapse; }
   font-weight: 800;
 }
 
-/* SEARCH */
 .ppk-search {
   flex: 1;
   display: flex;
@@ -243,7 +238,6 @@ table { border-collapse: collapse; }
 }
 .ppk-search button:active { transform: scale(0.98); }
 
-/* HEADER ACTIONS */
 .ppk-actions {
   display: flex;
   align-items: center;
