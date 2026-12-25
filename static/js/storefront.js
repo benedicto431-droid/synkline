@@ -947,41 +947,67 @@
     </main>${renderFooter()}`;
   }
 
-  function renderOrderSuccess() {
+    function renderOrderSuccess() {
     const o = state.orderResult;
     const paid = o.paymentStatus === "paid";
     const pending =
       o.paymentStatus === "pending" || o.paymentStatus === "starting";
+    const receipt = state.receiptData;
+
+    const receiptBlock = paid && receipt
+      ? `<div class="ppk-receipt">
+          <div class="ppk-receipt-head">
+            <div>
+              <h3>Your receipt</h3>
+              <p class="ppk-receipt-sub">Verification code <b>${escapeHtml(receipt.verificationCode)}</b></p>
+            </div>
+            <span class="ppk-status-pill ppk-status-paid">PAID</span>
+          </div>
+          <div class="ppk-receipt-row"><span>Receipt number</span><strong>${escapeHtml(receipt.reference)}</strong></div>
+          <div class="ppk-receipt-row"><span>Amount paid</span><strong>KES ${Number(receipt.total).toLocaleString("en-KE")}</strong></div>
+          <div class="ppk-receipt-row"><span>Date</span><strong>${escapeHtml(new Date(receipt.createdAt).toLocaleString("en-KE"))}</strong></div>
+          <div class="ppk-receipt-row"><span>M-Pesa receipt</span><strong>${escapeHtml(receipt.mpesaReceipt || "—")}</strong></div>
+          <div class="ppk-receipt-actions">
+            <a class="ppk-btn ppk-btn-primary" href="${escapeHtml(receipt.receiptUrl)}" target="_blank" rel="noopener">
+              📄 Download PDF receipt
+            </a>
+            <a class="ppk-btn" href="${escapeHtml(receipt.verificationUrl)}" target="_blank" rel="noopener">
+              🔍 Verify online
+            </a>
+          </div>
+        </div>`
+      : "";
+
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">
-      <section class="ppk-panel" style="margin:36px auto;max-width:640px;text-align:center">
+      <section class="ppk-panel" style="margin:36px auto;max-width:680px;text-align:center">
         <h2>Thank you, ${escapeHtml(o.name)}!</h2>
-        <p class="ppk-panel-copy">Order reference <strong>${escapeHtml(
-          o.reference
-        )}</strong></p>
+        <p class="ppk-panel-copy">Order reference <strong>${escapeHtml(o.reference)}</strong></p>
         <div class="ppk-notice ${
           paid ? "success" : pending ? "info" : ""
         }">${
       paid
-        ? "Payment confirmed. We'll deliver your laptop shortly."
+        ? "Payment confirmed. Your receipt is ready to download."
         : pending
-        ? "We're waiting for your M-Pesa payment. Approve the prompt on your phone."
+        ? "We're waiting for your M-Pesa payment. Approve the prompt on your phone, then tap Check payment status."
         : "Your order is received. Please complete payment to confirm delivery."
     }</div>
         ${
           o.paymentMethod === "mpesa" && !paid
-            ? `<button class="ppk-btn ppk-btn-primary" id="pay-now-btn" style="margin-top:14px">${
-                state.paymentStatus === "starting"
-                  ? "Sending prompt…"
-                  : "Pay with M-Pesa"
-              }</button>
-              <button class="ppk-btn" id="check-payment-btn" style="margin-top:14px">Check payment status</button>`
+            ? `<div style="margin-top:16px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+                <button class="ppk-btn ppk-btn-primary" id="pay-now-btn">${
+                  state.paymentStatus === "starting"
+                    ? "Sending prompt…"
+                    : "Pay with M-Pesa"
+                }</button>
+                <button class="ppk-btn" id="check-payment-btn">Check payment status</button>
+              </div>`
             : ""
         }
+        ${receiptBlock}
         <div style="margin-top:20px"><button class="ppk-btn" data-nav="/">Continue shopping</button></div>
       </section>
     </main>${renderFooter()}`;
   }
-
   // ============================================================
   // ADMIN
   // ============================================================
@@ -1852,7 +1878,7 @@
     }
   }
 
-  let pollTimer = null;
+    let pollTimer = null;
   function pollPaymentStatus() {
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(async () => {
@@ -1867,7 +1893,8 @@
         state.orderResult.paymentStatus = res.paymentStatus;
         if (res.paymentStatus === "paid") {
           clearInterval(pollTimer);
-          state.paymentMessage = "Payment confirmed. Thank you!";
+          state.paymentMessage = "Payment confirmed. Your receipt is ready.";
+          loadReceiptData();
           render();
         } else if (res.paymentStatus === "failed") {
           clearInterval(pollTimer);
@@ -1877,7 +1904,20 @@
       } catch {}
     }, 5000);
   }
-
+  async function loadReceiptData() {
+    if (!state.orderResult) return;
+    state.receiptLoading = true;
+    render();
+    try {
+      state.receiptData = await api(
+        `/api/orders/${encodeURIComponent(state.orderResult.reference)}/receipt-data`
+      );
+    } catch (err) {
+      toast(err.message || "Could not load receipt.", "error");
+    }
+    state.receiptLoading = false;
+    render();
+  }
   // ============================================================
   // ASSISTANT
   // ============================================================
