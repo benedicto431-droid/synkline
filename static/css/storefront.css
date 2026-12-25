@@ -1,12 +1,11 @@
 /* ============================================================
    LaptopPlace Kenya — COMPLETE storefront CSS
-   Includes: brand tabs, impersonation banner, admin brands,
-   all existing features.
+   Includes: brand tabs, impersonation banner, hero carousel,
+   compare, AI assistant, cart drawer, contact FAB, admin.
    ============================================================ */
 
 :root {
   color-scheme: light;
-
   --ppk-navy: #10233f;
   --ppk-blue: #1d4e89;
   --ppk-accent: #ff8a3d;
@@ -16,22 +15,18 @@
   --ppk-red: #f0455a;
   --ppk-green: #22c55e;
   --ppk-gold: #ffc247;
-
   --ppk-bg: #fff7ef;
   --ppk-card: #ffffff;
   --ppk-tint-1: #fff1e3;
   --ppk-tint-2: #e6faf6;
   --ppk-tint-3: #eef3ff;
-
   --ppk-text: #16233a;
   --ppk-muted: #6b7a90;
   --ppk-border: #ece3d7;
   --ppk-radius: 10px;
   --ppk-shadow: 0 10px 28px rgba(16, 35, 63, 0.10);
   --ppk-shadow-lg: 0 22px 54px rgba(16, 35, 63, 0.16);
-
   --ink: var(--ppk-navy);
-  --ink-deep: #0a1a30;
   --muted: var(--ppk-muted);
   --line: var(--ppk-border);
   --surface: var(--ppk-card);
@@ -41,7 +36,6 @@
   --teal: var(--ppk-teal);
   --coral: #ff7a6b;
   --gold: var(--ppk-gold);
-
   font-family: "DM Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -71,8 +65,7 @@ p { margin: 0; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 table { border-collapse: collapse; }
 
-.container,
-.wrap {
+.container, .wrap {
   width: min(1240px, calc(100% - 40px));
   margin-inline: auto;
 }
@@ -169,12 +162,7 @@ table { border-collapse: collapse; }
   top: 0;
   z-index: 50;
 }
-.ppk-header-row {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-  padding: 14px 0;
-}
+.ppk-header-row { display: flex; align-items: center; gap: 20px; padding: 14px 0; }
 .ppk-logo {
   font-size: 22px;
   font-weight: 800;
@@ -318,7 +306,7 @@ table { border-collapse: collapse; }
 .ppk-compare-actions { display: flex; gap: 8px; }
 
 /* ============================================================
-   BRAND TABS (category nav)
+   BRAND TABS
    ============================================================ */
 .ppk-nav {
   background: #fff;
@@ -892,9 +880,7 @@ table { border-collapse: collapse; }
 /* ============================================================
    FORMS
    ============================================================ */
-.ppk-field,
-.ppk-select,
-.ppk-textarea {
+.ppk-field, .ppk-select, .ppk-textarea {
   width: 100%;
   border: 1px solid var(--ppk-border);
   border-radius: 10px;
@@ -905,9 +891,7 @@ table { border-collapse: collapse; }
   outline: none;
   transition: border 0.15s, box-shadow 0.15s;
 }
-.ppk-field:focus,
-.ppk-select:focus,
-.ppk-textarea:focus {
+.ppk-field:focus, .ppk-select:focus, .ppk-textarea:focus {
   border-color: var(--ppk-accent);
   box-shadow: 0 0 0 4px rgba(255, 138, 61, 0.15);
 }
