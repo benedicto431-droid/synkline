@@ -3,13 +3,60 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#173c69" />
+    <meta name="theme-color" content="#10233f" />
     <meta
       name="description"
       content="Explore carefully selected laptops, compare real specifications, and order from Laptop Place Kenya as a guest."
     />
     <title>Laptop Place Kenya — Shop Smart Work Better</title>
-    <link rel="icon" href="{{ url_for('storefront_favicon') }}" type="image/svg+xml" />
+
+    <!-- Favicons (files live in static/images/) -->
+    <link rel="icon" type="image/png" sizes="96x96" href="/static/images/favicon-96.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/static/images/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/static/images/icon-512.png" />
+    <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/static/images/favicon.ico" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/static/images/apple-touch-icon.png" />
+    <link rel="manifest" href="/static/images/site.webmanifest" />
+
+    <!-- Open Graph (social previews + Google) -->
+    <meta property="og:title" content="Laptop Place Kenya" />
+    <meta property="og:description" content="Carefully selected laptops with real specs and honest pricing." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://synkline-9oin.onrender.com/" />
+    <meta property="og:image" content="https://synkline-9oin.onrender.com/static/images/icon-512.png" />
+    <meta property="og:image:width" content="512" />
+    <meta property="og:image:height" content="512" />
+    <meta property="og:site_name" content="Laptop Place Kenya" />
+
+    <!-- Twitter Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Laptop Place Kenya" />
+    <meta name="twitter:description" content="Carefully selected laptops with real specs and honest pricing." />
+    <meta name="twitter:image" content="https://synkline-9oin.onrender.com/static/images/icon-512.png" />
+
+    <!-- Structured data (Google Knowledge Panel logo) -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "name": "Laptop Place Kenya",
+      "url": "https://synkline-9oin.onrender.com/",
+      "logo": "https://synkline-9oin.onrender.com/static/images/icon-512.png",
+      "image": "https://synkline-9oin.onrender.com/static/images/icon-512.png",
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "telephone": "+254799095244",
+        "contactType": "customer service",
+        "areaServed": "KE",
+        "availableLanguage": ["English", "Swahili"]
+      },
+      "sameAs": [
+        "https://www.tiktok.com/@laptoplace"
+      ]
+    }
+    </script>
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
