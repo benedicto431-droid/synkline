@@ -1839,10 +1839,13 @@
       state.orderResult.paymentStatus = res.paymentStatus;
       state.paymentMessage =
         res.paymentStatus === "paid"
-          ? "Payment confirmed. Thank you!"
+          ? "Payment confirmed. Your receipt is ready."
           : res.paymentStatus === "failed"
           ? "Payment failed. You can try again."
-          : "Still waiting for confirmation.";
+          : "Still waiting for confirmation. Approve the prompt on your phone.";
+      if (res.paymentStatus === "paid") {
+        loadReceiptData();
+      }
       render();
     } catch (err) {
       toast(err.message || "Could not check payment status.", "error");
