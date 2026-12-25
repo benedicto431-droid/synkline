@@ -442,6 +442,8 @@ def get_store_settings() -> Any:
                 and os.environ.get("TUMA_API_KEY", "").strip()
             ),
             "offlinePaymentEnabled": True,
+            "publicBaseUrl": os.environ.get("PUBLIC_BASE_URL", "").strip()
+                or request.url_root.rstrip("/"),
         }
     )
 
@@ -1129,7 +1131,334 @@ def get_order_payment_status(reference: str) -> Any:
     if not refreshed:
         return jsonify({"error": "Order not found."}), 404
     return jsonify(refreshed)
+# ============================================================
+# RECEIPT PDF + VERIFICATION
+# ============================================================
 
+def _receipt_verification_hash(order: dict[str, Any]) -> str:
+    """Deterministic short hash used to verify a receipt publicly."""
+    secret = app.secret_key or "synkline-receipt"
+    raw = f"{order['reference']}|{order['total']}|{order['created_at']}|{secret}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:12].upper()
+
+
+def _order_items_for_receipt(order: dict[str, Any]) -> list[dict[str, Any]]:
+    items = json.loads(order["items_json"])
+    enriched = []
+    for item in items:
+        product = _get_product(str(item.get("productId", "")))
+        enriched.append(
+            {
+                "name": product["name"] if product else "Laptop",
+                "brand": product["brand"] if product else "",
+                "quantity": int(item.get("quantity", 1)),
+                "unitPrice": product["price"] if product else 0,
+                "lineTotal": (product["price"] if product else 0) * int(item.get("quantity", 1)),
+            }
+        )
+    return enriched
+
+
+def _generate_receipt_pdf(order: dict[str, Any]) -> bytes:
+    """Build a PDF receipt with logo, amount, date, verification URL and QR."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import mm, inch
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import (
+        SimpleDocTemplate,
+        Paragraph,
+        Spacer,
+        Table,
+        TableStyle,
+        Image as RLImage,
+    )
+    from reportlab.pdfgen import canvas as pdfcanvas
+    import qrcode
+
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+        leftMargin=18 * mm,
+        rightMargin=18 * mm,
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle(
+        "TitleStyle", parent=styles["Heading1"], alignment=1,
+        textColor=colors.HexColor("#10233f"), fontSize=22, spaceAfter=8,
+    )
+    sub_style = ParagraphStyle(
+        "SubStyle", parent=styles["Normal"], alignment=1,
+        textColor=colors.HexColor("#6b7a90"), fontSize=10, spaceAfter=16,
+    )
+    heading_style = ParagraphStyle(
+        "HeadingStyle", parent=styles["Heading2"], alignment=1,
+        textColor=colors.HexColor("#ff8a3d"), fontSize=14, spaceAfter=10,
+    )
+    normal = styles["Normal"]
+    normal.fontSize = 11
+
+    story = []
+
+    # Logo (from static/images/icon-192.png or laptop1.jpg fallback)
+    logo_path = None
+    for candidate in (
+        STATIC_DIR / "images" / "icon-192.png",
+        STATIC_DIR / "images" / "icon-512.png",
+        STATIC_DIR / "images" / "laptop1.jpg",
+        STATIC_DIR / "images" / "laptop 1.jpg",
+    ):
+        if candidate.exists():
+            logo_path = candidate
+            break
+
+    if logo_path:
+        try:
+            logo = RLImage(str(logo_path), width=32 * mm, height=32 * mm)
+            logo.hAlign = "CENTER"
+            story.append(logo)
+            story.append(Spacer(1, 6 * mm))
+        except Exception:
+            app.logger.warning("Could not embed logo in receipt PDF")
+
+    story.append(Paragraph("Laptop Place Kenya", title_style))
+    story.append(Paragraph("Shop Smart. Work Better.", sub_style))
+    story.append(Paragraph("OFFICIAL PAYMENT RECEIPT", heading_style))
+    story.append(Spacer(1, 6 * mm))
+
+    # Order details table
+    amount = float(order["total"])
+    created = order["created_at"]
+    try:
+        created_dt = datetime.fromisoformat(created)
+        date_str = created_dt.strftime("%d %b %Y, %H:%M UTC")
+    except Exception:
+        date_str = created
+
+    paid_label = "PAID" if str(order["payment_status"]).lower() == "paid" else str(order["payment_status"]).upper()
+    method_label = "M-Pesa" if order["payment_method"] == "mpesa" else "Offline payment"
+    receipt_no = order["mpesa_receipt"] or "—"
+    verification = _receipt_verification_hash(order)
+
+    details = [
+        ["Receipt number", order["reference"]],
+        ["Payment method", method_label],
+        ["M-Pesa receipt", receipt_no],
+        ["Amount paid", f"KES {amount:,.2f}"],
+        ["Date", date_str],
+        ["Status", paid_label],
+        ["Customer", order["name"]],
+        ["Email", order["email"]],
+        ["Phone", order["phone"]],
+    ]
+    table = Table(details, colWidths=[50 * mm, 100 * mm])
+    table.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (1, 0), (1, -1), "Helvetica"),
+        ("FONTSIZE", (0, 0), (-1, -1), 11),
+        ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#6b7a90")),
+        ("TEXTCOLOR", (1, 0), (1, -1), colors.HexColor("#16233a")),
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#fff1e3")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#ece3d7")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("PADDING", (0, 0), (-1, -1), 8),
+    ]))
+    story.append(table)
+    story.append(Spacer(1, 8 * mm))
+
+    # Items table
+    items = _order_items_for_receipt(order)
+    if items:
+        story.append(Paragraph("Items", heading_style))
+        item_rows = [["Item", "Qty", "Unit price", "Total"]]
+        for item in items:
+            item_rows.append([
+                f"{item['name']}",
+                str(item["quantity"]),
+                f"KES {item['unitPrice']:,.0f}",
+                f"KES {item['lineTotal']:,.0f}",
+            ])
+        item_table = Table(item_rows, colWidths=[80 * mm, 15 * mm, 30 * mm, 30 * mm])
+        item_table.setStyle(TableStyle([
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 10),
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#10233f")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#ece3d7")),
+            ("ALIGN", (1, 1), (-1, -1), "RIGHT"),
+            ("PADDING", (0, 0), (-1, -1), 6),
+        ]))
+        story.append(item_table)
+        story.append(Spacer(1, 8 * mm))
+
+    # Verification URL + QR
+    base_url = os.environ.get("PUBLIC_BASE_URL", "").strip() or request.url_root.rstrip("/")
+    verification_url = f"{base_url}/verify/{verification}"
+
+    qr = qrcode.QRCode(box_size=4, border=2)
+    qr.add_data(verification_url)
+    qr.make(fit=True)
+    qr_img = qr.make_image(fill_color="#10233f", back_color="white")
+    qr_buffer = io.BytesIO()
+    qr_img.save(qr_buffer, format="PNG")
+    qr_buffer.seek(0)
+    qr_flowable = RLImage(qr_buffer, width=38 * mm, height=38 * mm)
+
+    verify_style = ParagraphStyle(
+        "VerifyStyle", parent=normal, fontSize=9, leading=12, alignment=0,
+        textColor=colors.HexColor("#16233a"),
+    )
+    verify_para = Paragraph(
+        f"<b>Verify this receipt</b><br/>Scan the QR code or visit:<br/>"
+        f"<font color='#1d4e89'><u>{verification_url}</u></font><br/><br/>"
+        f"Verification code: <b>{verification}</b>",
+        verify_style,
+    )
+    qr_table = Table([[qr_flowable, verify_para]], colWidths=[45 * mm, 105 * mm])
+    qr_table.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (1, 0), (1, 0), 10),
+    ]))
+    story.append(qr_table)
+    story.append(Spacer(1, 10 * mm))
+
+    footer_style = ParagraphStyle(
+        "FooterStyle", parent=normal, fontSize=8, alignment=1,
+        textColor=colors.HexColor("#6b7a90"),
+    )
+    story.append(Paragraph(
+        "This is an electronically generated receipt from Laptop Place Kenya.<br/>"
+        "Contact: +254 799 095 244 · info@laptopplacekenya.co.ke",
+        footer_style,
+    ))
+
+    doc.build(story)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+@app.get("/api/orders/<reference>/receipt")
+def download_order_receipt(reference: str) -> Any:
+    reference = reference.strip().upper()
+    if not re.fullmatch(r"SK-[A-F0-9]{12}", reference):
+        return jsonify({"error": "Invalid reference."}), 400
+    with get_db() as db:
+        order = db.execute("SELECT * FROM orders WHERE reference = ?", (reference,)).fetchone()
+    if not order:
+        return jsonify({"error": "Order not found."}), 404
+    try:
+        pdf_bytes = _generate_receipt_pdf(order)
+    except Exception:
+        app.logger.exception("Could not generate receipt PDF")
+        return jsonify({"error": "Could not generate receipt."}), 500
+    return send_file(
+        io.BytesIO(pdf_bytes),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=f"receipt-{reference}.pdf",
+    )
+
+
+@app.get("/api/orders/<reference>/receipt-data")
+def order_receipt_data(reference: str) -> Any:
+    """JSON payload used by the frontend to show the receipt preview."""
+    reference = reference.strip().upper()
+    if not re.fullmatch(r"SK-[A-F0-9]{12}", reference):
+        return jsonify({"error": "Invalid reference."}), 400
+    with get_db() as db:
+        order = db.execute("SELECT * FROM orders WHERE reference = ?", (reference,)).fetchone()
+    if not order:
+        return jsonify({"error": "Order not found."}), 404
+    verification = _receipt_verification_hash(order)
+    base_url = os.environ.get("PUBLIC_BASE_URL", "").strip() or request.url_root.rstrip("/")
+    return jsonify(
+        {
+            "reference": order["reference"],
+            "name": order["name"],
+            "email": order["email"],
+            "phone": order["phone"],
+            "total": order["total"],
+            "paymentStatus": order["payment_status"],
+            "paymentMethod": order["payment_method"],
+            "mpesaReceipt": order["mpesa_receipt"],
+            "createdAt": order["created_at"],
+            "verificationCode": verification,
+            "verificationUrl": f"{base_url}/verify/{verification}",
+            "receiptUrl": f"{base_url}/api/orders/{order['reference']}/receipt",
+            "items": _order_items_for_receipt(order),
+        }
+    )
+
+
+@app.get("/verify/<code>")
+def verify_receipt(code: str) -> Any:
+    """Public verification page. Anyone with the code can check authenticity."""
+    code = code.strip().upper()
+    with get_db() as db:
+        orders = db.execute("SELECT * FROM orders ORDER BY created_at DESC LIMIT 500").fetchall()
+    match = None
+    for order in orders:
+        if _receipt_verification_hash(order) == code:
+            match = order
+            break
+    if not match:
+        return (
+            f"""<!doctype html><html><head><meta charset="utf-8"/>
+            <meta name="viewport" content="width=device-width,initial-scale=1"/>
+            <title>Receipt not found</title>
+            <style>body{{font-family:system-ui,sans-serif;background:#fff7ef;margin:0;padding:40px;text-align:center}}
+            .card{{max-width:520px;margin:40px auto;background:#fff;border:1px solid #ece3d7;border-radius:16px;padding:32px}}
+            h1{{color:#10233f}} p{{color:#6b7a90}}</style></head>
+            <body><div class="card"><h1>❌ Receipt not found</h1>
+            <p>The verification code <b>{code}</b> is invalid or has expired.</p></div></body></html>""",
+            404,
+        )
+
+    amount = float(match["total"])
+    paid = str(match["payment_status"]).lower() == "paid"
+    status_label = "PAID" if paid else str(match["payment_status"]).upper()
+    status_color = "#22c55e" if paid else "#f0455a"
+    created = match["created_at"]
+    try:
+        date_str = datetime.fromisoformat(created).strftime("%d %b %Y, %H:%M UTC")
+    except Exception:
+        date_str = created
+
+    return f"""<!doctype html><html><head><meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <title>Receipt verified — Laptop Place Kenya</title>
+    <style>
+    body{{font-family:system-ui,sans-serif;background:#fff7ef;margin:0;padding:40px 16px;color:#16233a}}
+    .card{{max-width:560px;margin:0 auto;background:#fff;border:1px solid #ece3d7;border-radius:16px;padding:32px;box-shadow:0 10px 28px rgba(16,35,63,.08)}}
+    .badge{{display:inline-block;padding:6px 14px;border-radius:999px;font-size:12px;font-weight:700;background:#e6faf1;color:{status_color};margin-bottom:12px}}
+    h1{{color:#10233f;margin:0 0 6px;font-size:26px}}
+    .sub{{color:#6b7a90;font-size:13px;margin-bottom:24px}}
+    table{{width:100%;border-collapse:collapse;font-size:14px}}
+    td{{padding:10px 0;border-bottom:1px solid #ece3d7}}
+    td:first-child{{color:#6b7a90}}
+    td:last-child{{text-align:right;font-weight:700}}
+    .amount{{font-size:22px;color:#e06e1f}}
+    .footer{{margin-top:24px;font-size:12px;color:#6b7a90;text-align:center}}
+    </style></head><body>
+    <div class="card">
+      <div class="badge">✓ VERIFIED</div>
+      <h1>Receipt Verification Successful</h1>
+      <p class="sub">This receipt was issued by Laptop Place Kenya.</p>
+      <table>
+        <tr><td>Receipt number</td><td>{match["reference"]}</td></tr>
+        <tr><td>Amount</td><td class="amount">KES {amount:,.2f}</td></tr>
+        <tr><td>Status</td><td>{status_label}</td></tr>
+        <tr><td>Payment method</td><td>{"M-Pesa" if match["payment_method"] == "mpesa" else "Offline"}</td></tr>
+        <tr><td>M-Pesa receipt</td><td>{match["mpesa_receipt"] or "—"}</td></tr>
+        <tr><td>Date</td><td>{date_str}</td></tr>
+        <tr><td>Customer</td><td>{match["name"]}</td></tr>
+      </table>
+      <div class="footer">Laptop Place Kenya · +254 799 095 244</div>
+    </div></body></html>"""
+    
 
 @app.post("/api/assistant/chat")
 def chat_about_product() -> Any:
