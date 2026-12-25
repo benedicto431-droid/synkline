@@ -1001,6 +1001,14 @@ def initiate_mpesa_payment() -> Any:
     if amount < 1:
         return jsonify({"error": "Total must be at least KES 1."}), 400
 
+    # ----- Tuma sandbox cap -----
+    # Tuma's sandbox rejects any amount above KES 100. Cap the STK-push amount
+    # so testing works end-to-end. The order total in the database stays the
+    # real amount. REMOVE THESE TWO LINES when your Tuma account goes live.
+    if amount > 100:
+        amount = 100
+    # ----------------------------
+
     now = datetime.now(timezone.utc).isoformat()
     with get_db() as db:
         claim = db.execute(
