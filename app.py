@@ -123,6 +123,8 @@ SEED_PRODUCTS = [
     },
 ]
 
+DEFAULT_BRANDS = ["Samsung", "HP", "Dell", "Lenovo", "Apple", "Asus", "Acer", "MSI"]
+
 
 def get_db() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -202,6 +204,30 @@ def initialize_database() -> None:
             )
             """
         )
+        # Brands table (new)
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS brands (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                slug TEXT NOT NULL UNIQUE,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                active INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+        # Impersonation log (new)
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS impersonation_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admin_session TEXT NOT NULL,
+                visitor_id TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                ended_at TEXT
+            )
+            """
+        )
         db.execute(
             "INSERT OR IGNORE INTO store_settings (key, value) VALUES ('accentColor', '#2469c9')"
         )
@@ -209,6 +235,15 @@ def initialize_database() -> None:
         if existing == 0:
             for product in SEED_PRODUCTS:
                 _insert_product(db, product)
+        # Seed default brands
+        brand_count = db.execute("SELECT COUNT(*) AS count FROM brands").fetchone()["count"]
+        if brand_count == 0:
+            for idx, name in enumerate(DEFAULT_BRANDS):
+                slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+                db.execute(
+                    "INSERT OR IGNORE INTO brands (name, slug, sort_order, active) VALUES (?, ?, ?, 1)",
+                    (name, slug, idx),
+                )
 
 
 def _product_from_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -223,6 +258,16 @@ def _product_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "specs": json.loads(row["specs_json"]),
         "stock": row["stock"],
         "featured": bool(row["featured"]),
+    }
+
+
+def _brand_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "slug": row["slug"],
+        "sortOrder": row["sort_order"],
+        "active": bool(row["active"]),
     }
 
 
@@ -324,7 +369,12 @@ def _validate_product_payload(payload: Any) -> tuple[dict[str, Any] | None, str 
     ):
         return None, "Product specifications must be text labels and values."
     for image in images:
-        if not (image.startswith("https://") or image.startswith("/images/") or image.startswith("/uploads/")):
+        if not (
+            image.startswith("https://")
+            or image.startswith("/images/")
+            or image.startswith("/uploads/")
+            or image.startswith("/static/")
+        ):
             return None, "Images must use HTTPS or a Synkline upload path."
     clean = {
         "name": str(payload["name"]).strip()[:120],
@@ -373,7 +423,11 @@ def track_page_visit() -> Any:
     if len(path) > 100:
         path = path[:100]
     salt = app.secret_key or "synkline-local-analytics"
-    visitor_hash = hashlib.sha256(f"{salt}:{visitor_id}".encode()).hexdigest()
+    # Tag impersonated sessions so analytics can separate admin preview traffic
+    if session.get("synkline_impersonating") and session.get("synkline_impersonation_visitor") == visitor_id:
+        visitor_hash = hashlib.sha256(f"{salt}:IMPERSONATED:{visitor_id}".encode()).hexdigest()
+    else:
+        visitor_hash = hashlib.sha256(f"{salt}:{visitor_id}".encode()).hexdigest()
     visited_at = datetime.now(timezone.utc).isoformat()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
     with get_db() as db:
@@ -438,10 +492,155 @@ def admin_logout() -> Any:
     return jsonify({"authenticated": False, "username": None, "configured": _admin_configured(), "error": None})
 
 
+# ============================================================
+# IMPERSONATION ("View as customer")
+# ============================================================
+
+@app.post("/api/admin/impersonate/start")
+@require_admin
+def impersonation_start() -> Any:
+    payload = request.get_json(silent=True) or {}
+    visitor_id = str(payload.get("visitorId", "")).strip()
+    if len(visitor_id) < 16 or len(visitor_id) > 80:
+        return jsonify({"error": "Invalid visitor id."}), 400
+    admin_fingerprint = hashlib.sha256(
+        f"{app.secret_key or 'anon'}:{request.remote_addr or 'unknown'}".encode()
+    ).hexdigest()[:16]
+    session["synkline_impersonating"] = True
+    session["synkline_impersonation_visitor"] = visitor_id
+    started = datetime.now(timezone.utc).isoformat()
+    with get_db() as db:
+        db.execute(
+            "INSERT INTO impersonation_log (admin_session, visitor_id, started_at) VALUES (?, ?, ?)",
+            (admin_fingerprint, visitor_id, started),
+        )
+    return jsonify({"impersonating": True, "visitorId": visitor_id, "startedAt": started})
+
+
+@app.post("/api/admin/impersonate/stop")
+def impersonation_stop() -> Any:
+    visitor_id = session.get("synkline_impersonation_visitor")
+    if visitor_id:
+        with get_db() as db:
+            db.execute(
+                "UPDATE impersonation_log SET ended_at = ? WHERE visitor_id = ? AND ended_at IS NULL",
+                (datetime.now(timezone.utc).isoformat(), visitor_id),
+            )
+    session.pop("synkline_impersonating", None)
+    session.pop("synkline_impersonation_visitor", None)
+    return jsonify({"impersonating": False})
+
+
+@app.get("/api/admin/impersonate/status")
+def impersonation_status() -> Any:
+    return jsonify(
+        {
+            "impersonating": bool(session.get("synkline_impersonating")),
+            "visitorId": session.get("synkline_impersonation_visitor"),
+        }
+    )
+
+
+# ============================================================
+# BRANDS
+# ============================================================
+
+@app.get("/api/brands")
+def list_brands() -> Any:
+    with get_db() as db:
+        rows = db.execute(
+            "SELECT * FROM brands WHERE active = 1 ORDER BY sort_order ASC, name ASC"
+        ).fetchall()
+    return jsonify([_brand_from_row(r) for r in rows])
+
+
+@app.get("/api/admin/brands")
+@require_admin
+def admin_list_brands() -> Any:
+    with get_db() as db:
+        rows = db.execute("SELECT * FROM brands ORDER BY sort_order ASC, name ASC").fetchall()
+    return jsonify([_brand_from_row(r) for r in rows])
+
+
+@app.post("/api/admin/brands")
+@require_admin
+def admin_create_brand() -> Any:
+    payload = request.get_json(silent=True) or {}
+    name = str(payload.get("name", "")).strip()
+    if not name or len(name) > 40:
+        return jsonify({"error": "Brand name is required (max 40 chars)."}), 400
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    if not slug:
+        return jsonify({"error": "Brand name must contain letters or numbers."}), 400
+    sort_order = int(payload.get("sortOrder") or 0)
+    active = 1 if payload.get("active", True) else 0
+    with get_db() as db:
+        exists = db.execute(
+            "SELECT 1 FROM brands WHERE LOWER(name) = LOWER(?) OR slug = ?",
+            (name, slug),
+        ).fetchone()
+        if exists:
+            return jsonify({"error": "That brand already exists."}), 409
+        db.execute(
+            "INSERT INTO brands (name, slug, sort_order, active) VALUES (?, ?, ?, ?)",
+            (name, slug, sort_order, active),
+        )
+        row = db.execute("SELECT * FROM brands WHERE slug = ?", (slug,)).fetchone()
+    return jsonify(_brand_from_row(row)), 201
+
+
+@app.patch("/api/admin/brands/<int:brand_id>")
+@require_admin
+def admin_update_brand(brand_id: int) -> Any:
+    payload = request.get_json(silent=True) or {}
+    with get_db() as db:
+        row = db.execute("SELECT * FROM brands WHERE id = ?", (brand_id,)).fetchone()
+        if not row:
+            return jsonify({"error": "Brand not found."}), 404
+        name = str(payload.get("name", row["name"])).strip()
+        if not name or len(name) > 40:
+            return jsonify({"error": "Brand name is required (max 40 chars)."}), 400
+        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+        sort_order = int(payload.get("sortOrder", row["sort_order"]) or 0)
+        active = 1 if payload.get("active", bool(row["active"])) else 0
+        conflict = db.execute(
+            "SELECT 1 FROM brands WHERE id != ? AND (LOWER(name) = LOWER(?) OR slug = ?)",
+            (brand_id, name, slug),
+        ).fetchone()
+        if conflict:
+            return jsonify({"error": "Another brand already uses that name."}), 409
+        db.execute(
+            "UPDATE brands SET name = ?, slug = ?, sort_order = ?, active = ? WHERE id = ?",
+            (name, slug, sort_order, active, brand_id),
+        )
+        updated = db.execute("SELECT * FROM brands WHERE id = ?", (brand_id,)).fetchone()
+    return jsonify(_brand_from_row(updated))
+
+
+@app.delete("/api/admin/brands/<int:brand_id>")
+@require_admin
+def admin_delete_brand(brand_id: int) -> Any:
+    with get_db() as db:
+        row = db.execute("SELECT * FROM brands WHERE id = ?", (brand_id,)).fetchone()
+        if not row:
+            return jsonify({"error": "Brand not found."}), 404
+        in_use = db.execute(
+            "SELECT COUNT(*) AS count FROM products WHERE LOWER(brand) = LOWER(?)",
+            (row["name"],),
+        ).fetchone()["count"]
+        if in_use > 0:
+            return jsonify(
+                {"error": f"Cannot delete: {in_use} product(s) use this brand."}
+            ), 409
+        db.execute("DELETE FROM brands WHERE id = ?", (brand_id,))
+    return "", 204
+
+
 @app.get("/api/products")
 def list_products() -> Any:
     search = request.args.get("search", "").strip().lower()
     category = request.args.get("category", "").strip().lower()
+    brand = request.args.get("brand", "").strip().lower()
     with get_db() as db:
         rows = db.execute("SELECT * FROM products ORDER BY featured DESC, name ASC").fetchall()
     products = [_product_from_row(row) for row in rows]
@@ -461,6 +660,8 @@ def list_products() -> Any:
         ]
     if category:
         products = [product for product in products if product["category"].lower() == category]
+    if brand:
+        products = [product for product in products if product["brand"].lower() == brand]
     return jsonify(products)
 
 
@@ -494,6 +695,7 @@ def similar_products(product_id: str) -> Any:
 
     candidates.sort(key=score, reverse=True)
     return jsonify(candidates[:3])
+
 
 @app.post("/api/assistant/compare")
 def compare_products_with_ai() -> Any:
@@ -672,7 +874,7 @@ def _payment_rate_limited() -> bool:
     return False
 
 
-# ---------- Tuma helpers (fixed) ----------
+# ---------- Tuma helpers ----------
 
 def _tuma_access_token() -> str | None:
     email = os.environ.get("TUMA_EMAIL", "").strip()
@@ -706,8 +908,6 @@ def _normalize_mpesa_phone(phone: str) -> str | None:
     return None
 
 
-# Tuma has NO documented status endpoint. We rely on the callback.
-# This helper only returns what the DB knows.
 def _refresh_order_payment(reference: str) -> dict[str, Any] | None:
     with get_db() as db:
         order = db.execute(
@@ -776,7 +976,6 @@ def initiate_mpesa_payment() -> Any:
     if amount < 1:
         return jsonify({"error": "Total must be at least KES 1."}), 400
 
-    # Claim the order atomically
     now = datetime.now(timezone.utc).isoformat()
     with get_db() as db:
         claim = db.execute(
@@ -793,11 +992,13 @@ def initiate_mpesa_payment() -> Any:
         return jsonify({"error": "M-Pesa could not be reached. Try again."}), 502
 
     callback_url = os.environ.get("TUMA_CALLBACK_URL", "").strip() or (request.url_root.rstrip("/") + "/api/tuma/callback")
+    # Tuma requires description ≤12 alphanumeric chars, no spaces
+    short_desc = re.sub(r"[^A-Za-z0-9]", "", reference)[:12]
 
     try:
         r = requests.post(
             "https://api.tuma.co.ke/payment/stk-push",
-            json={"amount": amount, "phone": phone, "callback_url": callback_url, "description": f"Laptop order {reference}"},
+            json={"amount": amount, "phone": phone, "callback_url": callback_url, "description": short_desc},
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "application/json"},
             timeout=25,
         )
@@ -884,21 +1085,6 @@ def get_order_payment_status(reference: str) -> Any:
     if not refreshed:
         return jsonify({"error": "Order not found."}), 404
     return jsonify(refreshed)
-
-
-@app.post("/api/tuma/callback")
-def tuma_payment_callback() -> Any:
-    payload = request.get_json(silent=True) or {}
-    checkout_id = str(payload.get("checkout_request_id") or "").strip()
-    if checkout_id:
-        with get_db() as db:
-            order = db.execute(
-                "SELECT reference FROM orders WHERE checkout_request_id = ?",
-                (checkout_id,),
-            ).fetchone()
-        if order:
-            _refresh_order_payment(order["reference"])
-    return jsonify({"ResultCode": 0, "ResultDesc": "Success"})
 
 
 @app.post("/api/assistant/chat")
@@ -1105,6 +1291,9 @@ def admin_analytics() -> Any:
             ORDER BY id DESC LIMIT 50
             """
         ).fetchall()
+        impersonated_count = db.execute(
+            "SELECT COUNT(*) AS total FROM impersonation_log WHERE ended_at IS NULL"
+        ).fetchone()["total"]
     return jsonify(
         {
             "totalVisits": total_visits,
@@ -1118,6 +1307,7 @@ def admin_analytics() -> Any:
                 }
                 for row in recent_visits
             ],
+            "impersonationSessions": impersonated_count,
         }
     )
 
