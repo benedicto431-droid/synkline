@@ -329,7 +329,11 @@ def _trim_login_attempts(bucket: deque[float], now: float) -> None:
 @app.get("/checkout")
 @app.get("/admin")
 def storefront_page(product_id: str | None = None) -> Any:
-    return render_template("storefront.html", product_id=product_id)
+    return render_template(
+        "storefront.html",
+        product_id=product_id,
+        google_verification=os.environ.get("GOOGLE_SITE_VERIFICATION", ""),
+    )
 
 
 @app.get("/images/<path:filename>")
