@@ -6,7 +6,6 @@
 :root {
   color-scheme: light;
 
-  /* Primary palette */
   --ppk-navy: #10233f;
   --ppk-blue: #1d4e89;
   --ppk-accent: #ff8a3d;
@@ -17,7 +16,6 @@
   --ppk-green: #22c55e;
   --ppk-gold: #ffc247;
 
-  /* Surfaces */
   --ppk-bg: #fff7ef;
   --ppk-card: #ffffff;
   --ppk-tint-1: #fff1e3;
@@ -31,7 +29,6 @@
   --ppk-shadow: 0 10px 28px rgba(16, 35, 63, 0.10);
   --ppk-shadow-lg: 0 22px 54px rgba(16, 35, 63, 0.16);
 
-  /* legacy aliases */
   --ink: var(--ppk-navy);
   --ink-deep: #0a1a30;
   --muted: var(--ppk-muted);
@@ -49,7 +46,6 @@
   text-rendering: optimizeLegibility;
 }
 
-/* ---------- Reset ---------- */
 * { box-sizing: border-box; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body {
@@ -74,14 +70,12 @@ p { margin: 0; }
 ul, ol { margin: 0; padding: 0; list-style: none; }
 table { border-collapse: collapse; }
 
-/* ---------- Layout ---------- */
 .container,
 .wrap {
   width: min(1240px, calc(100% - 40px));
   margin-inline: auto;
 }
 
-/* ---------- Loading ---------- */
 .page-loading {
   min-height: 100vh;
   display: flex;
@@ -279,7 +273,6 @@ table { border-collapse: collapse; }
   box-shadow: 0 2px 6px rgba(240, 69, 90, 0.4);
 }
 
-/* COMPARE TRAY */
 .ppk-compare-tray {
   background: linear-gradient(135deg, #fff, var(--ppk-tint-3));
   border-top: 1px solid var(--ppk-border);
@@ -330,7 +323,6 @@ table { border-collapse: collapse; }
 .ppk-compare-chip button:hover { color: var(--ppk-red); }
 .ppk-compare-actions { display: flex; gap: 8px; }
 
-/* CATEGORY NAV */
 .ppk-nav {
   background: #fff;
   border-bottom: 1px solid var(--ppk-border);
@@ -388,8 +380,11 @@ table { border-collapse: collapse; }
 }
 .ppk-hero-slide img {
   width: 100%;
-  height: 400px;
-  object-fit: cover;
+  height: 440px;
+  object-fit: contain;
+  object-position: center;
+  background: linear-gradient(135deg, var(--ppk-navy), var(--ppk-blue));
+  padding: 24px;
   display: block;
 }
 .ppk-hero-overlay {
@@ -643,7 +638,8 @@ table { border-collapse: collapse; }
 .ppk-card-media img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
+  padding: 12px;
   transition: transform 0.4s ease;
 }
 .ppk-card:hover .ppk-card-media img { transform: scale(1.07); }
@@ -2174,9 +2170,6 @@ table { border-collapse: collapse; }
   .ppk-card-title { min-height: unset; }
 }
 
-/* ============================================================
-   REDUCED MOTION
-   ============================================================ */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;
@@ -2186,9 +2179,6 @@ table { border-collapse: collapse; }
   }
 }
 
-/* ============================================================
-   PRINT
-   ============================================================ */
 @media print {
   .ppk-topbar,
   .ppk-header,
