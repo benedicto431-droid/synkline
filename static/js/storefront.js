@@ -2,6 +2,7 @@
    LaptopPlace Kenya — complete storefront SPA
    Every feature preserved:
    - Logo, hero carousel (flashing laptop images)
+   - Feature strip, filter bar, product grid
    - Compare tray, compare page, AI comparison
    - Cart drawer, "We're Online" bubble
    - Collapsible WhatsApp + TikTok FAB
@@ -16,7 +17,7 @@
   "use strict";
 
   const app = document.querySelector("#app");
-  const FALLBACK_IMAGE = "/images/laptop-silver.jpg";
+  const FALLBACK_IMAGE = "/static/images/laptop1.jpg";
   const CART_KEY = "synkline-cart";
   const VISITOR_KEY = "synkline-visitor";
   const LAST_ORDER_KEY = "synkline-last-order-reference";
@@ -25,32 +26,32 @@
 
   const WHATSAPP_NUMBER = "254799095244";
   const TIKTOK_URL = "https://www.tiktok.com/@laptoplace";
-  const LOGO_URL = "/images/logo.png";
+  const LOGO_URL = "/static/images/laptop1.jpg";
 
   const HERO_SLIDES = [
     {
-      image: "/images/laptop-silver.jpg",
+      image: "/static/images/laptop 1.jpg",
       eyebrow: "New Arrivals",
       title: "Shop Smart. Work Better.",
       text: "Carefully selected laptops with real specs and honest pricing.",
       cta: "Browse Laptops",
     },
     {
-      image: "/images/laptop-graphite.jpg",
+      image: "/static/images/laptop 2.jpg",
       eyebrow: "Creator Series",
       title: "Built for Creators.",
       text: "Color-rich displays and dedicated graphics for editing and design.",
       cta: "Explore Creator",
     },
     {
-      image: "/images/laptop-navy.jpg",
+      image: "/static/images/laptop 3.jpg",
       eyebrow: "2-in-1 Flex",
       title: "Work Anywhere.",
       text: "Touchscreen laptops that move between work, reading, and sketching.",
       cta: "See 2-in-1",
     },
     {
-      image: "/images/store-hero.jpg",
+      image: "/static/images/laptop 4.jpg",
       eyebrow: "Free Delivery",
       title: "Countrywide Delivery.",
       text: "Order as a guest — no account needed.",
@@ -79,11 +80,15 @@
 
   const safeImage = (v) => {
     const s = String(v || "");
-    return s.startsWith("/images/") ||
+    if (
+      s.startsWith("/images/") ||
       s.startsWith("/uploads/") ||
+      s.startsWith("/static/") ||
       s.startsWith("https://")
-      ? s
-      : FALLBACK_IMAGE;
+    ) {
+      return s;
+    }
+    return FALLBACK_IMAGE;
   };
 
   const toast = (msg, kind = "info") => {
@@ -176,31 +181,7 @@
     }
     return id;
   }
-  function renderFilterbar() {
-    const cats = ["", "Everyday", "Creator", "2-in-1", "Performance"];
-    const active = (state.category || "").toLowerCase();
-    const labels = {
-      "": "All Laptops",
-      Everyday: "Everyday",
-      Creator: "Creator",
-      "2-in-1": "2-in-1",
-      Performance: "Performance",
-    };
-    const total = state.filteredProducts.length;
-    return `<div class="ppk-filterbar">
-      <div class="ppk-chips">${cats
-        .map((c) => {
-          const isActive = (c || "").toLowerCase() === active;
-          return `<button class="ppk-chip ${
-            isActive ? "active" : ""
-          }" data-category="${escapeHtml(c)}">${escapeHtml(labels[c])}</button>`;
-        })
-        .join("")}</div>
-      <div class="ppk-filter-meta">Showing <strong>${total}</strong> laptop${
-        total === 1 ? "" : "s"
-      }${state.search ? ` for “${escapeHtml(state.search)}”` : ""}</div>
-    </div>`;
-  }
+
   // ============================================================
   // CART
   // ============================================================
@@ -428,6 +409,55 @@
   }
 
   // ============================================================
+  // FEATURE STRIP
+  // ============================================================
+  function renderFeatures() {
+    const items = [
+      { icon: "🚚", title: "Free Countrywide Delivery", text: "On every laptop you purchase." },
+      { icon: "🛡️", title: "Genuine Products", text: "Real specs, real stock, real warranty." },
+      { icon: "💬", title: "Expert Support", text: "Chat with us before you buy." },
+      { icon: "💳", title: "Flexible Payment", text: "M-Pesa or pay on delivery." },
+    ];
+    return `<section class="ppk-features">${items
+      .map(
+        (i) => `<div class="ppk-feature">
+          <div class="ppk-feature-icon">${i.icon}</div>
+          <div><h3>${i.title}</h3><p>${i.text}</p></div>
+        </div>`
+      )
+      .join("")}</section>`;
+  }
+
+  // ============================================================
+  // FILTER BAR
+  // ============================================================
+  function renderFilterbar() {
+    const cats = ["", "Everyday", "Creator", "2-in-1", "Performance"];
+    const active = (state.category || "").toLowerCase();
+    const labels = {
+      "": "All Laptops",
+      Everyday: "Everyday",
+      Creator: "Creator",
+      "2-in-1": "2-in-1",
+      Performance: "Performance",
+    };
+    const total = state.filteredProducts.length;
+    return `<div class="ppk-filterbar">
+      <div class="ppk-chips">${cats
+        .map((c) => {
+          const isActive = (c || "").toLowerCase() === active;
+          return `<button class="ppk-chip ${
+            isActive ? "active" : ""
+          }" data-category="${escapeHtml(c)}">${escapeHtml(labels[c])}</button>`;
+        })
+        .join("")}</div>
+      <div class="ppk-filter-meta">Showing <strong>${total}</strong> laptop${
+      total === 1 ? "" : "s"
+    }${state.search ? ` for “${escapeHtml(state.search)}”` : ""}</div>
+    </div>`;
+  }
+
+  // ============================================================
   // PRODUCT GRID
   // ============================================================
   function renderProductCard(p) {
@@ -566,7 +596,7 @@
   }
 
   function renderHome() {
-    ${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}
+    return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${renderHeroCarousel()}${renderFeatures()}${renderFilterbar()}${renderProductGrid(
       state.filteredProducts,
       state.gridTitle
     )}</main>${renderFooter()}`;
@@ -1036,7 +1066,7 @@
           <label class="ppk-label ppk-label-full">Description<textarea class="ppk-textarea" name="description" required>${escapeHtml(
             p.description || ""
           )}</textarea></label>
-          <label class="ppk-label ppk-label-full">Image URLs (one per line)<textarea class="ppk-textarea" name="images" placeholder="/images/laptop-silver.jpg">${escapeHtml(
+          <label class="ppk-label ppk-label-full">Image URLs (one per line)<textarea class="ppk-textarea" name="images" placeholder="/static/images/laptop 1.jpg">${escapeHtml(
             (p.images || []).join("\n")
           )}</textarea></label>
           <label class="ppk-label ppk-label-full">Specs (JSON)<textarea class="ppk-textarea" name="specs" placeholder='{"Screen":"14 inch"}'>${escapeHtml(
