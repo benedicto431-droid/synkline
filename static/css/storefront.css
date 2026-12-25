@@ -1689,3 +1689,52 @@ table { border-collapse: collapse; }
     display: none !important;
   }
 }
+/* ============================================================
+   RECEIPT
+   ============================================================ */
+.ppk-receipt {
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid #cdeee7;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fff 0%, var(--ppk-tint-2) 100%);
+  text-align: left;
+  box-shadow: 0 8px 24px rgba(18, 181, 160, 0.10);
+}
+.ppk-receipt-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.ppk-receipt-head h3 {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--ppk-navy);
+  margin: 0;
+}
+.ppk-receipt-sub {
+  font-size: 12px;
+  color: var(--ppk-muted);
+  margin-top: 4px;
+}
+.ppk-receipt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--ppk-border);
+  font-size: 13px;
+}
+.ppk-receipt-row:last-of-type { border-bottom: 0; }
+.ppk-receipt-row span { color: var(--ppk-muted); }
+.ppk-receipt-row strong { color: var(--ppk-navy); font-weight: 700; }
+.ppk-receipt-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.ppk-receipt-actions .ppk-btn { flex: 1 1 auto; min-width: 160px; }
