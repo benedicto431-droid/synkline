@@ -339,7 +339,36 @@ def product_image(filename: str) -> Any:
 
 @app.get("/favicon.svg")
 def storefront_favicon() -> Any:
-    return send_from_directory(ROOT / "artifacts" / "synkline-stores" / "public", "favicon.svg")
+    svg_path = STATIC_DIR / "images" / "favicon.svg"
+    if svg_path.exists():
+        return send_from_directory(STATIC_DIR / "images", "favicon.svg")
+    png_path = STATIC_DIR / "images" / "favicon-96.png"
+    if png_path.exists():
+        return send_from_directory(STATIC_DIR / "images", "favicon-96.png", mimetype="image/png")
+    ico_path = STATIC_DIR / "images" / "favicon.ico"
+    if ico_path.exists():
+        return send_from_directory(STATIC_DIR / "images", "favicon.ico", mimetype="image/x-icon")
+    return jsonify({"error": "Favicon not found."}), 404
+
+
+@app.get("/favicon.ico")
+def favicon_ico() -> Any:
+    ico_path = STATIC_DIR / "images" / "favicon.ico"
+    if ico_path.exists():
+        return send_from_directory(STATIC_DIR / "images", "favicon.ico", mimetype="image/x-icon")
+    png_path = STATIC_DIR / "images" / "favicon-96.png"
+    if png_path.exists():
+        return send_from_directory(STATIC_DIR / "images", "favicon-96.png", mimetype="image/png")
+    return jsonify({"error": "Favicon not found."}), 404
+
+
+@app.get("/apple-touch-icon.png")
+@app.get("/apple-touch-icon-precomposed.png")
+def apple_touch_icon() -> Any:
+    path = STATIC_DIR / "images" / "apple-touch-icon.png"
+    if path.exists():
+        return send_from_directory(STATIC_DIR / "images", "apple-touch-icon.png", mimetype="image/png")
+    return jsonify({"error": "Apple touch icon not found."}), 404
 
 
 def _validate_product_payload(payload: Any) -> tuple[dict[str, Any] | None, str | None]:
