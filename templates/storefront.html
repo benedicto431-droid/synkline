@@ -1,75 +1,64 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-KE">
   <head>
-
-
-
-    {% if google_verification %}
-    <meta name="google-site-verification" content="{{ google_verification }}" />
-    {% endif %}
-    <script type="application/ld+json">
-      {{ {"@context": "https://schema.org", "@type": "LocalBusiness", "name": site.storeName,
-          "url": base_url + "/", "logo": base_url + "/static/images/icon-512.png",
-          "image": base_url + "/static/images/icon-512.png", "telephone": site.phone, "priceRange": "KES",
-          "geo": {"@type": "GeoCoordinates", "latitude": -1.2921, "longitude": 36.8219},
-          "openingHoursSpecification": {"@type": "OpeningHoursSpecification", "opens": "08:00", "closes": "18:00",
-            "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"]},
-          "address": {"@type": "PostalAddress", "addressLocality": site.location, "addressCountry": "KE"},
-          "sameAs": [site.tiktokUrl, site.facebookUrl, site.instagramUrl, site.youtubeUrl] | select | list} | tojson }}
-    </script>
-    <meta name="google-site-verification" content="nvtHbwNMN03m8qKg5hr-CvagLbi_uFa5WUCSIVsgEm0" />
-
-
-    
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#10233f" />
-    <meta
-      name="description"
-      content="{{ site.metaDescription }}"
-    />
-    <title>{{ site.storeName }} — {{ site.tagline }}</title>
+    <meta name="theme-color" content="#0b1f1a" />
+    <title>{{ page.title }}</title>
+    <meta name="description" content="{{ page.description }}" />
+    <meta name="robots" content="{{ page.robots }}" />
+    <link rel="canonical" href="{{ base_url }}{{ page.path }}" />
+    {% if google_verification %}<meta name="google-site-verification" content="{{ google_verification }}" />{% endif %}
+    <meta name="google-site-verification" content="nvtHbwNMN03m8qKg5hr-CvagLbi_uFa5WUCSIVsgEm0" />
 
-    <!-- Favicons (files live in static/images/) -->
     <link rel="icon" type="image/png" sizes="96x96" href="/static/images/favicon-96.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/static/images/icon-192.png" />
-    <link rel="icon" type="image/png" sizes="512x512" href="/static/images/icon-512.png" />
     <link rel="icon" type="image/svg+xml" href="/static/images/favicon.svg" />
-    <link rel="icon" type="image/x-icon" href="/static/images/favicon.ico" />
     <link rel="apple-touch-icon" sizes="180x180" href="/static/images/apple-touch-icon.png" />
     <link rel="manifest" href="/static/images/site.webmanifest" />
 
-    <!-- Open Graph (social previews + Google) -->
-    <meta property="og:title" content="{{ site.storeName }}" />
-    <meta property="og:description" content="{{ site.metaDescription }}" />
+    {% set share = page.image or "/static/images/icon-512.png" %}
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="{{ base_url }}/" />
-    <meta property="og:image" content="{{ base_url }}/static/images/icon-512.png" />
-    <meta property="og:image:width" content="512" />
-    <meta property="og:image:height" content="512" />
     <meta property="og:site_name" content="{{ site.storeName }}" />
-
-    <!-- Twitter Card -->
+    <meta property="og:title" content="{{ page.title }}" />
+    <meta property="og:description" content="{{ page.description }}" />
+    <meta property="og:url" content="{{ base_url }}{{ page.path }}" />
+    <meta property="og:image" content="{{ share if share.startswith('https://') else base_url + share }}" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="{{ site.storeName }}" />
-    <meta name="twitter:description" content="{{ site.metaDescription }}" />
-    <meta name="twitter:image" content="{{ base_url }}/static/images/icon-512.png" />
+    {% for item in page.schema %}<script type="application/ld+json">{{ item | tojson }}</script>{% endfor %}
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Instrument+Serif:ital@0;1&family=Space+Mono:wght@400;700&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/storefront.css') }}" />
-    <script defer src="{{ url_for('static', filename='js/storefront.js') }}"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="/static/css/storefront.css?v={{ version }}" />
+    <script defer src="/static/js/storefront.js?v={{ version }}"></script>
+    {% if site.adsenseClient and "noindex" not in page.robots %}<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={{ site.adsenseClient }}" crossorigin="anonymous"></script>{% endif %}
   </head>
   <body>
-    <div id="app" aria-live="polite">
-      <div class="page-loading"><span class="loading-mark">S</span><span>Opening the showroom…</span></div>
+    <div id="app">
+      {# Readable content for search engines; the script replaces it with the interactive store. #}
+      <main class="container ppk-article">
+        <h1>{{ page.heading }}</h1>
+        <p>{{ page.intro }}</p>
+        {% if page.product %}
+          <p><strong>KES {{ "{:,.0f}".format(page.product.price) }}</strong> · {{ page.product.brand }} · {{ "In stock" if page.product.stock > 0 else "Out of stock" }}</p>
+          {% if page.product.images %}<img src="{{ page.product.images[0] }}" alt="{{ page.product.name }}" width="420" />{% endif %}
+          <ul>{% for k, v in page.product.specs.items() %}<li>{{ k }}: {{ v }}</li>{% endfor %}</ul>
+        {% endif %}
+        <ul>{% for p in page.products %}<li><a href="/product/{{ p.id }}">{{ p.name }}</a> – KES {{ "{:,.0f}".format(p.price) }}</li>{% endfor %}</ul>
+        <h2>Shop by brand</h2>
+        <ul>{% for b in brands %}<li><a href="/brand/{{ b.slug }}">{{ b.name }} laptops</a></li>{% endfor %}</ul>
+        <h2>Shop by type</h2>
+        <ul>{% for c in categories %}<li><a href="/category/{{ slugify(c) }}">{{ c }} laptops</a></li>{% endfor %}</ul>
+        <h2>Buying guides</h2>
+        <ul>{% for g in guides %}<li><a href="/guides/{{ g.slug }}">{{ g.title }}</a></li>{% endfor %}</ul>
+        <p><a href="/about">About</a> · <a href="/contact">Contact</a> · <a href="/privacy">Privacy</a></p>
+      </main>
     </div>
-    <noscript>
-      <p class="noscript-message">{{ site.storeName }} needs JavaScript enabled for product search, comparisons, and guest checkout.</p>
-    </noscript>
+    {% if site.adsenseClient and site.adsenseSlot and "noindex" not in page.robots %}
+    <div class="container ppk-ad" id="ad-slot" hidden><small>Advertisement</small><ins class="adsbygoogle" style="display:block" data-ad-client="{{ site.adsenseClient }}" data-ad-slot="{{ site.adsenseSlot }}" data-ad-format="auto" data-full-width-responsive="true"></ins></div>
+    {% endif %}
+    <div id="footer-root"></div>
+    <div id="modal-root"></div>
   </body>
 </html>
