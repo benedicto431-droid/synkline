@@ -63,6 +63,10 @@ def business_schema(site: dict[str, Any]) -> dict[str, Any]:
         "telephone": site["phone"], "email": site["email"], "priceRange": "KES",
         "address": {"@type": "PostalAddress", "addressLocality": site["location"], "addressCountry": "KE"},
         "areaServed": "KE",
+        "geo": {"@type": "GeoCoordinates", "latitude": -1.2921, "longitude": 36.8219},
+        "openingHoursSpecification": {"@type": "OpeningHoursSpecification",
+            "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+            "opens": "08:00", "closes": "18:00"},
         "sameAs": [site[k] for k in ("tiktokUrl", "facebookUrl", "instagramUrl", "youtubeUrl") if site[k]],
     }
 
@@ -200,7 +204,9 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
 - Order details you give us: name, email, phone number and delivery address.
 - Messages you send through the problem report form, and any contact you add.
 - Questions you type to the AI assistant.
-- Basic visit statistics: pages viewed, device type, the site that referred you and a random identifier.
+- Visit records: pages viewed, searches, items added to the cart and WhatsApp button clicks, with dates and times.
+- About your device: its type, operating system, browser, screen size, language, a shortened network (IP) address, the site that referred you and a random identifier. Visit records are deleted after 90 days as the site is used.
+- If you place an order, we can connect your visit records to that order.
 - Technical errors that happen while you use the site.
 
 ## How we use it
