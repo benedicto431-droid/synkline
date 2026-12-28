@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Admin — {{ site.storeName }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/admin.css') }}" />
+  <script defer src="{{ url_for('static', filename='js/admin.js') }}"></script>
+</head>
+<body data-store="{{ site.storeName }}">
+  <div id="admin">Loading…</div>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <noscript>The admin area needs JavaScript.</noscript>
+</body>
+</html>
