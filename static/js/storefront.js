@@ -111,6 +111,7 @@
     impersonating: false,
     impersonationVisitorId: null,
     contactFabOpen: false,
+    onlineDismissed: false,
     cartDrawerOpen: false,
     aiCompareLoading: false,
     aiCompareOutput: "",
@@ -177,6 +178,7 @@
     saveCart();
     render();
     toast("Added to cart", "success");
+    trackVisit(location.pathname, "cart", p.name);
   }
   function updateCartQty(pid, q) {
     q = Math.max(0, Number(q) || 0);
@@ -318,7 +320,7 @@
   function renderHeader() {
     const count = cartCount();
     return `${renderImpersonationBanner()}<header class="ppk-header"><div class="container"><div class="ppk-header-row">
-      <a class="ppk-logo" href="/" data-nav="/">${site().logoUrl ? `<img src="${escapeHtml(safeImage(site().logoUrl))}" alt="${escapeHtml(site().storeName)}" />` : `<i class="ppk-logo-mark">💻</i>${escapeHtml(site().storeName)}`}</a>
+      <a class="ppk-logo" href="/" data-nav="/">${site().logoUrl ? `<img src="${escapeHtml(safeImage(site().logoUrl))}" alt="${escapeHtml(site().storeName)}" />` : `<img src="/static/images/laptop1.jpg" alt="${escapeHtml(site().storeName)}" onerror="this.style.display='none';this.nextElementSibling.style.display='contents'" /><span style="display:none"><i class="ppk-logo-mark">💻</i>${escapeHtml(site().storeName)}</span>`}</a>
       <form class="ppk-search" id="search-form" role="search"><input type="search" id="search-input" aria-label="Search laptops" placeholder="Search e.g. HP i5 16GB" value="${escapeHtml(state.search)}" /><button type="submit"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span>Search</span></button></form>
       <div class="ppk-actions">
         <a class="ppk-action ppk-hide-sm" href="/guides">📚<span>Guides</span></a>
@@ -487,7 +489,7 @@
   }
 
   function renderProductGrid(products, title) {
-    return `<section class="ppk-section" id="products"><div class="ppk-section-head"><h2>${escapeHtml(title)}</h2></div>${
+    return `<section class="ppk-section" id="products"><div class="ppk-section-head"><h2>${escapeHtml(title)}</h2><button class="ppk-section-link" data-reset>View all →</button></div>${
       products.length
         ? `<div class="ppk-grid">${products.map(renderProductCard).join("")}</div>`
         : `<div class="ppk-empty"><h3>No laptops match yet</h3><p>Change the filters, or tell us what you need and we'll help.</p><p class="ppk-empty-actions"><button class="ppk-btn" data-reset>Clear filters</button> <a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink("Hi, I'm looking for a laptop. Can you help?"))}" target="_blank" rel="noopener">💬 Ask on WhatsApp</a></p></div>`
@@ -634,8 +636,13 @@
   }
 
   // Things that float above the page.
+  function renderWeonline() {
+    if (state.onlineDismissed) return "";
+    return `<div class="ppk-weonline"><div class="ppk-weonline-bubble"><button class="ppk-weonline-close" data-close-online aria-label="Close">×</button><strong>We're Online! 🙋</strong>Do you need help buying?<a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">Chat with us →</a></div></div>`;
+  }
+
   function renderOverlays() {
-    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">🏠<span>Home</span></a><button data-scroll="filterbar">🔎<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>WhatsApp</span></a><button id="open-cart-btn">🛒<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderCartDrawer()}`;
+    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">🏠<span>Home</span></a><button data-scroll="filterbar">🔎<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>WhatsApp</span></a><button id="open-cart-btn">🛒<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}`;
   }
 
   // Videos uploaded in the admin. With a product id, only that product's videos.
@@ -1175,11 +1182,13 @@
     }
   }
 
-  async function trackVisit(path) {
+  async function trackVisit(path, kind = "view", detail = "") {
     try {
       await api("/api/track", {
         method: "POST",
-        body: JSON.stringify({ visitorId: state.visitorId, path, referrer: document.referrer }),
+        keepalive: true,
+        body: JSON.stringify({ visitorId: state.visitorId, path, kind, detail, referrer: document.referrer,
+          screen: `${screen.width}x${screen.height}`, language: navigator.language }),
       });
     } catch {}
   }
@@ -1217,7 +1226,17 @@
     }
   }
 
+  let searchTimer;
+  let lastSearch = "";
+  function trackSearch() {
+    clearTimeout(searchTimer);
+    const term = state.search.trim();
+    if (term.length > 1 && term !== lastSearch) trackVisit(location.pathname, "search", (lastSearch = term));
+  }
+
   function handleClick(e) {
+    const wa = e.target.closest('a[href*="wa.me"]');
+    if (wa) trackVisit(location.pathname, "whatsapp", new URL(wa.href).searchParams.get("text") || "");
     const newTab = e.ctrlKey || e.metaKey || e.shiftKey;
     const brandLink = e.target.closest("[data-brand]");
     if (brandLink && !newTab) {
@@ -1246,6 +1265,11 @@
       state.budget = budget.dataset.budget;
       applyFilters();
       updateListing();
+      return;
+    }
+    if (e.target.closest("[data-close-online]")) {
+      state.onlineDismissed = true;
+      e.target.closest(".ppk-weonline").remove();
       return;
     }
     if (e.target.closest("[data-reset]")) {
@@ -1444,6 +1468,7 @@
       e.preventDefault();
       state.search = document.querySelector("#search-input").value.trim();
       applyFilters();
+      trackSearch();
       if (state.search && !state.filteredProducts.length) report("search", `No results for “${state.search}”`);
       if (state.route !== "/") navigate("/");
       else {
@@ -1469,6 +1494,8 @@
   function handleInput(e) {
     if (e.target.id === "search-input") {
       state.search = e.target.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(trackSearch, 1500); // wait until they stop typing
       if (state.route === "/") {
         applyFilters();
         updateListing();
@@ -1539,6 +1566,7 @@
         }),
       });
       state.orderResult = order;
+      trackVisit("/checkout", "order", order.reference);
       state.paymentStatus = order.paymentStatus;
       state.paymentMessage =
         order.paymentMethod === "mpesa"
