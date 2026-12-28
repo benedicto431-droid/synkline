@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import base64
 from flask import send_file
+from markupsafe import escape
 import hashlib
 import hmac
 import json
@@ -20,13 +21,20 @@ from typing import Any, Callable
 import requests
 from flask import Flask, jsonify, render_template, request, send_from_directory, session
 from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
+
+from admin_routes import (
+    create_admin_blueprint, device_name, get_site, init_admin_tables, log_activity, record_problem,
+)
 
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = ROOT / ".data"
+# On Render, point DATA_DIR at a persistent disk (e.g. /var/data) or data is lost on redeploy.
+_CUSTOM_DATA_DIR = os.environ.get("DATA_DIR", "").strip()
+DATA_DIR = Path(_CUSTOM_DATA_DIR) if _CUSTOM_DATA_DIR else ROOT / ".data"
 DATABASE_PATH = DATA_DIR / "synkline.sqlite3"
-UPLOAD_DIR = ROOT / "artifacts" / "synkline-stores" / "public" / "uploads"
+UPLOAD_DIR = DATA_DIR / "uploads" if _CUSTOM_DATA_DIR else ROOT / "artifacts" / "synkline-stores" / "public" / "uploads"
 PRODUCT_IMAGE_DIR = ROOT / "artifacts" / "synkline-stores" / "public" / "images"
 STATIC_DIR = ROOT / "static"
 TEMPLATE_DIR = ROOT / "templates"
@@ -34,11 +42,36 @@ ALLOWED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
 app = Flask(__name__, static_folder=str(STATIC_DIR), template_folder=str(TEMPLATE_DIR))
-app.secret_key = os.environ.get("SESSION_SECRET")
+
+
+def _load_secret_key() -> str:
+    """SESSION_SECRET if set, otherwise a random key saved next to the database."""
+    if os.environ.get("SESSION_SECRET"):
+        return os.environ["SESSION_SECRET"]
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    key_file = DATA_DIR / "secret_key"
+    if not key_file.exists():
+        # Write fully to a temporary file first so parallel workers never read a half-written key.
+        temp = DATA_DIR / f"secret_key.{uuid.uuid4().hex}"
+        temp.write_text(os.urandom(32).hex())
+        try:
+            os.link(temp, key_file)
+        except FileExistsError:
+            pass
+        finally:
+            temp.unlink()
+    return key_file.read_text().strip()
+
+
+app.secret_key = _load_secret_key()
+
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "Synkline")
+# Hash of the initial password, so the password itself is not stored in the code.
+DEFAULT_ADMIN_HASH = "scrypt:32768:8:1$wDmwKLPQQmBH8No6$60901a8ddbcb38b9c3846303019b805eebf0801295aff542ba96cf03f42a35fadf1ae5072f6832305a296ff6d374be2939b2461517ca7b3dd023e4cf0787f58a"
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_BYTES
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SECURE=True,
+    SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "1") != "0",
     SESSION_COOKIE_SAMESITE="Lax",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
@@ -244,6 +277,9 @@ def initialize_database() -> None:
                     "INSERT OR IGNORE INTO brands (name, slug, sort_order, active) VALUES (?, ?, ?, 1)",
                     (name, slug, idx),
                 )
+        init_admin_tables(db)
+        if os.environ.get("RESET_ADMIN_PASSWORD") == "1":
+            db.execute("DELETE FROM store_settings WHERE key = 'adminPasswordHash'")
 
 
 def _product_from_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -299,21 +335,40 @@ def _get_product(product_id: str) -> dict[str, Any] | None:
         return _product_from_row(row) if row else None
 
 
+def _stored_password_hash() -> str | None:
+    with get_db() as db:
+        row = db.execute("SELECT value FROM store_settings WHERE key = 'adminPasswordHash'").fetchone()
+    return row["value"] if row else None
+
+
+def password_ok(password: str) -> bool:
+    """Order of precedence: changed in admin panel, then ADMIN_PASSWORD, then the initial password."""
+    stored = _stored_password_hash()
+    if stored:
+        return check_password_hash(stored, password)
+    env_password = os.environ.get("ADMIN_PASSWORD", "")
+    if env_password:
+        return hmac.compare_digest(password.encode(), env_password.encode())
+    return check_password_hash(DEFAULT_ADMIN_HASH, password)
+
+
+def password_fingerprint() -> str:
+    source = _stored_password_hash() or os.environ.get("ADMIN_PASSWORD", "") or DEFAULT_ADMIN_HASH
+    return hmac.new(app.secret_key.encode(), source.encode(), hashlib.sha256).hexdigest()
+
+
+def _signed_in() -> bool:
+    return session.get("synkline_admin") is True and session.get("synkline_pw") == password_fingerprint()
+
+
 def require_admin(handler: Callable[..., Any]) -> Callable[..., Any]:
     @wraps(handler)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
-        configured_password = os.environ.get("ADMIN_PASSWORD", "")
-        if len(configured_password) < 12 or not app.secret_key:
-            return jsonify({"error": "Admin access is not configured. Add a strong ADMIN_PASSWORD through project secrets."}), 503
-        if session.get("synkline_admin") is True:
+        if _signed_in():
             return handler(*args, **kwargs)
         return jsonify({"error": "Sign in with the store administrator account to continue."}), 401
 
     return wrapped
-
-
-def _admin_configured() -> bool:
-    return len(os.environ.get("ADMIN_PASSWORD", "")) >= 12 and bool(app.secret_key)
 
 
 def _login_bucket_key() -> str:
@@ -330,13 +385,24 @@ def _trim_login_attempts(bucket: deque[float], now: float) -> None:
 @app.get("/")
 @app.get("/product/<product_id>")
 @app.get("/checkout")
-@app.get("/admin")
+@app.get("/compare")
 def storefront_page(product_id: str | None = None) -> Any:
+    with get_db() as db:
+        site = get_site(db)
     return render_template(
         "storefront.html",
         product_id=product_id,
+        site=site,
+        base_url=os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/") or request.url_root.rstrip("/"),
         google_verification=os.environ.get("GOOGLE_SITE_VERIFICATION", ""),
     )
+
+
+@app.get("/admin")
+def admin_page() -> Any:
+    with get_db() as db:
+        site = get_site(db)
+    return render_template("admin.html", site=site)
 
 
 @app.get("/images/<path:filename>")
@@ -434,8 +500,10 @@ def health_check() -> Any:
 def get_store_settings() -> Any:
     with get_db() as db:
         row = db.execute("SELECT value FROM store_settings WHERE key = 'accentColor'").fetchone()
+        site = get_site(db)
     return jsonify(
         {
+            "site": site,
             "accentColor": row["value"] if row else "#2469c9",
             "mpesaEnabled": bool(
                 os.environ.get("TUMA_EMAIL", "").strip()
@@ -458,33 +526,23 @@ def track_page_visit() -> Any:
     if len(path) > 100:
         path = path[:100]
     salt = app.secret_key or "synkline-local-analytics"
-    if session.get("synkline_impersonating") and session.get("synkline_impersonation_visitor") == visitor_id:
-        visitor_hash = hashlib.sha256(f"{salt}:IMPERSONATED:{visitor_id}".encode()).hexdigest()
-    else:
-        visitor_hash = hashlib.sha256(f"{salt}:{visitor_id}".encode()).hexdigest()
+    if _signed_in():  # do not count the admin's own browsing
+        return jsonify({"ok": True})
+    visitor_hash = hashlib.sha256(f"{salt}:{visitor_id}".encode()).hexdigest()
+    referrer = str(payload.get("referrer", ""))[:300]
     visited_at = datetime.now(timezone.utc).isoformat()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
     with get_db() as db:
         db.execute("DELETE FROM page_visits WHERE visited_at < ?", (cutoff,))
         db.execute(
-            "INSERT INTO page_visits (visitor_hash, path, visited_at) VALUES (?, ?, ?)",
-            (visitor_hash, path, visited_at),
+            "INSERT INTO page_visits (visitor_hash, path, visited_at, device, referrer) VALUES (?, ?, ?, ?, ?)",
+            (visitor_hash, path, visited_at, device_name(request.headers.get("User-Agent", "")), referrer),
         )
     return jsonify({"ok": True})
 
 
 @app.post("/api/admin/login")
 def admin_login() -> Any:
-    if not _admin_configured():
-        return jsonify(
-            {
-                "authenticated": False,
-                "username": None,
-                "configured": False,
-                "error": "Admin access is not configured. Add a strong ADMIN_PASSWORD through project secrets.",
-            }
-        ), 503
-
     now = time.monotonic()
     attempts = LOGIN_ATTEMPTS[_login_bucket_key()]
     _trim_login_attempts(attempts, now)
@@ -492,38 +550,32 @@ def admin_login() -> Any:
         return jsonify({"error": "Too many sign-in attempts. Wait ten minutes and try again."}), 429
 
     payload = request.get_json(silent=True) or {}
-    username = str(payload.get("username", ""))
+    username = str(payload.get("username", "")).strip()
     password = str(payload.get("password", ""))
-    configured_password = os.environ["ADMIN_PASSWORD"]
-    if username != "admin" or not hmac.compare_digest(password, configured_password):
+    if not (password_ok(password) and username.lower() == ADMIN_USERNAME.lower()):
         attempts.append(now)
+        record_problem(get_db, "security", "Failed admin sign-in attempt", "/admin")
         return jsonify({"error": "The username or password is incorrect."}), 401
 
     attempts.clear()
     session.clear()
     session.permanent = True
     session["synkline_admin"] = True
-    return jsonify({"authenticated": True, "username": "admin", "configured": True, "error": None})
+    session["synkline_pw"] = password_fingerprint()
+    log_activity(get_db, "Signed in")
+    return jsonify({"authenticated": True, "username": ADMIN_USERNAME})
 
 
 @app.get("/api/admin/session")
 def get_admin_session() -> Any:
-    configured = _admin_configured()
-    authenticated = configured and session.get("synkline_admin") is True
-    return jsonify(
-        {
-            "authenticated": authenticated,
-            "username": "admin" if authenticated else None,
-            "configured": configured,
-            "error": None if configured else "Add a strong ADMIN_PASSWORD through project secrets to enable admin access.",
-        }
-    )
+    authenticated = _signed_in()
+    return jsonify({"authenticated": authenticated, "username": ADMIN_USERNAME if authenticated else None})
 
 
 @app.post("/api/admin/logout")
 def admin_logout() -> Any:
     session.clear()
-    return jsonify({"authenticated": False, "username": None, "configured": _admin_configured(), "error": None})
+    return jsonify({"authenticated": False, "username": None})
 
 
 # ============================================================
@@ -842,7 +894,8 @@ def create_guest_order() -> Any:
                 product = _product_from_row(row)
                 if quantity > product["stock"]:
                     return jsonify({"error": f"Only {product['stock']} units of {product['name']} are available."}), 409
-                order_items.append({"productId": product_id, "quantity": quantity})
+                order_items.append({"productId": product_id, "quantity": quantity, "name": product["name"],
+                                    "brand": product["brand"], "unitPrice": product["price"]})
                 stock_updates.append((quantity, product_id))
                 total += product["price"] * quantity
             for quantity, product_id in stock_updates:
@@ -1010,13 +1063,10 @@ def initiate_mpesa_payment() -> Any:
     if amount < 1:
         return jsonify({"error": "Total must be at least KES 1."}), 400
 
-    # ----- Tuma sandbox cap -----
-    # Tuma's sandbox rejects any amount above KES 100. Cap the STK-push amount
-    # so testing works end-to-end. The order total in the database stays the
-    # real amount. REMOVE THESE TWO LINES when your Tuma account goes live.
-    if amount > 100:
+    # Tuma's sandbox rejects amounts above KES 100. Set TUMA_SANDBOX=1 only while testing;
+    # otherwise customers are charged the full order total.
+    if os.environ.get("TUMA_SANDBOX") == "1" and amount > 100:
         amount = 100
-    # ----------------------------
 
     now = datetime.now(timezone.utc).isoformat()
     with get_db() as db:
@@ -1143,17 +1193,20 @@ def _receipt_verification_hash(order: dict[str, Any]) -> str:
 
 
 def _order_items_for_receipt(order: dict[str, Any]) -> list[dict[str, Any]]:
-    items = json.loads(order["items_json"])
     enriched = []
-    for item in items:
-        product = _get_product(str(item.get("productId", "")))
+    for item in json.loads(order["items_json"]):
+        # Prices saved at purchase time; older orders fall back to the current product.
+        product = None if "unitPrice" in item else _get_product(str(item.get("productId", "")))
+        source = product or {}
+        price = item.get("unitPrice", source.get("price", 0))
+        quantity = int(item.get("quantity", 1))
         enriched.append(
             {
-                "name": product["name"] if product else "Laptop",
-                "brand": product["brand"] if product else "",
-                "quantity": int(item.get("quantity", 1)),
-                "unitPrice": product["price"] if product else 0,
-                "lineTotal": (product["price"] if product else 0) * int(item.get("quantity", 1)),
+                "name": item.get("name", source.get("name", "Laptop")),
+                "brand": item.get("brand", source.get("brand", "")),
+                "quantity": quantity,
+                "unitPrice": price,
+                "lineTotal": price * quantity,
             }
         )
     return enriched
@@ -1224,8 +1277,11 @@ def _generate_receipt_pdf(order: dict[str, Any]) -> bytes:
         except Exception:
             app.logger.warning("Could not embed logo in receipt PDF")
 
-    story.append(Paragraph("Laptop Place Kenya", title_style))
-    story.append(Paragraph("Shop Smart. Work Better.", sub_style))
+    with get_db() as db:
+        site = get_site(db)
+    store_name = str(escape(site["storeName"]))
+    story.append(Paragraph(store_name, title_style))
+    story.append(Paragraph(str(escape(site["tagline"])), sub_style))
     story.append(Paragraph("OFFICIAL PAYMENT RECEIPT", heading_style))
     story.append(Spacer(1, 6 * mm))
 
@@ -1330,8 +1386,8 @@ def _generate_receipt_pdf(order: dict[str, Any]) -> bytes:
         textColor=colors.HexColor("#6b7a90"),
     )
     story.append(Paragraph(
-        "This is an electronically generated receipt from Laptop Place Kenya.<br/>"
-        "Contact: +254 799 095 244 · info@laptopplacekenya.co.ke",
+        f"This is an electronically generated receipt from {store_name}.<br/>"
+        f"Contact: {escape(site['phone'])} · {escape(site['email'])}",
         footer_style,
     ))
 
@@ -1413,7 +1469,7 @@ def verify_receipt(code: str) -> Any:
             .card{{max-width:520px;margin:40px auto;background:#fff;border:1px solid #ece3d7;border-radius:16px;padding:32px}}
             h1{{color:#10233f}} p{{color:#6b7a90}}</style></head>
             <body><div class="card"><h1>❌ Receipt not found</h1>
-            <p>The verification code <b>{code}</b> is invalid or has expired.</p></div></body></html>""",
+            <p>The verification code <b>{escape(code)}</b> is invalid or has expired.</p></div></body></html>""",
             404,
         )
 
@@ -1427,9 +1483,13 @@ def verify_receipt(code: str) -> Any:
     except Exception:
         date_str = created
 
+    with get_db() as db:
+        site = get_site(db)
+    store_name = escape(site["storeName"])
+
     return f"""<!doctype html><html><head><meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width,initial-scale=1"/>
-    <title>Receipt verified — Laptop Place Kenya</title>
+    <title>Receipt verified — {store_name}</title>
     <style>
     body{{font-family:system-ui,sans-serif;background:#fff7ef;margin:0;padding:40px 16px;color:#16233a}}
     .card{{max-width:560px;margin:0 auto;background:#fff;border:1px solid #ece3d7;border-radius:16px;padding:32px;box-shadow:0 10px 28px rgba(16,35,63,.08)}}
@@ -1446,17 +1506,17 @@ def verify_receipt(code: str) -> Any:
     <div class="card">
       <div class="badge">✓ VERIFIED</div>
       <h1>Receipt Verification Successful</h1>
-      <p class="sub">This receipt was issued by Laptop Place Kenya.</p>
+      <p class="sub">This receipt was issued by {store_name}.</p>
       <table>
         <tr><td>Receipt number</td><td>{match["reference"]}</td></tr>
         <tr><td>Amount</td><td class="amount">KES {amount:,.2f}</td></tr>
         <tr><td>Status</td><td>{status_label}</td></tr>
         <tr><td>Payment method</td><td>{"M-Pesa" if match["payment_method"] == "mpesa" else "Offline"}</td></tr>
-        <tr><td>M-Pesa receipt</td><td>{match["mpesa_receipt"] or "—"}</td></tr>
+        <tr><td>M-Pesa receipt</td><td>{escape(match["mpesa_receipt"] or "—")}</td></tr>
         <tr><td>Date</td><td>{date_str}</td></tr>
-        <tr><td>Customer</td><td>{match["name"]}</td></tr>
+        <tr><td>Customer</td><td>{escape(match["name"])}</td></tr>
       </table>
-      <div class="footer">Laptop Place Kenya · +254 799 095 244</div>
+      <div class="footer">{store_name} · {escape(site["phone"])}</div>
     </div></body></html>"""
     
 
@@ -1525,6 +1585,7 @@ def admin_create_product() -> Any:
     product["id"] = str(uuid.uuid4())
     with get_db() as db:
         _insert_product(db, product)
+    log_activity(get_db, f"Added product “{product['name']}”")
     return jsonify(product), 201
 
 
@@ -1557,6 +1618,7 @@ def admin_update_product(product_id: str) -> Any:
                 product_id,
             ),
         )
+    log_activity(get_db, f"Updated product “{product['name']}”")
     return jsonify(product)
 
 
@@ -1567,6 +1629,7 @@ def admin_delete_product(product_id: str) -> Any:
         result = db.execute("DELETE FROM products WHERE id = ?", (product_id,))
         if result.rowcount == 0:
             return jsonify({"error": "Laptop not found."}), 404
+    log_activity(get_db, f"Deleted product {product_id}")
     return "", 204
 
 
@@ -1590,6 +1653,7 @@ def admin_list_orders() -> Any:
                 "paymentStatus": row["payment_status"],
                 "paymentMethod": row["payment_method"],
                 "mpesaReceipt": row["mpesa_receipt"],
+                "createdAt": row["created_at"],
             }
             for row in rows
         ]
@@ -1623,66 +1687,8 @@ def admin_update_offline_payment(reference: str) -> Any:
             """,
             (payment_status, datetime.now(timezone.utc).isoformat(), reference),
         )
+    log_activity(get_db, f"Order {reference} payment marked {payment_status}")
     return jsonify({"reference": reference, "paymentMethod": "offline", "paymentStatus": payment_status})
-
-
-@app.put("/api/admin/settings")
-@require_admin
-def admin_update_store_settings() -> Any:
-    payload = request.get_json(silent=True) or {}
-    accent_color = str(payload.get("accentColor", "")).strip()
-    if not re.fullmatch(r"#[0-9A-Fa-f]{6}", accent_color):
-        return jsonify({"error": "Choose a valid six-digit hex color."}), 400
-    with get_db() as db:
-        db.execute(
-            """
-            INSERT INTO store_settings (key, value) VALUES ('accentColor', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-            """,
-            (accent_color.lower(),),
-        )
-    return jsonify({"accentColor": accent_color.lower()})
-
-
-@app.get("/api/admin/analytics")
-@require_admin
-def admin_analytics() -> Any:
-    with get_db() as db:
-        total_visits = db.execute("SELECT COUNT(*) AS total FROM page_visits").fetchone()["total"]
-        unique_visitors = db.execute(
-            "SELECT COUNT(DISTINCT visitor_hash) AS total FROM page_visits"
-        ).fetchone()["total"]
-        top_pages = db.execute(
-            """
-            SELECT path, COUNT(*) AS views FROM page_visits
-            GROUP BY path ORDER BY views DESC, path ASC LIMIT 12
-            """
-        ).fetchall()
-        recent_visits = db.execute(
-            """
-            SELECT visitor_hash, path, visited_at FROM page_visits
-            ORDER BY id DESC LIMIT 50
-            """
-        ).fetchall()
-        impersonated_count = db.execute(
-            "SELECT COUNT(*) AS total FROM impersonation_log WHERE ended_at IS NULL"
-        ).fetchone()["total"]
-    return jsonify(
-        {
-            "totalVisits": total_visits,
-            "uniqueVisitors": unique_visitors,
-            "topPages": [{"path": row["path"], "views": row["views"]} for row in top_pages],
-            "recentVisits": [
-                {
-                    "visitor": f"Visitor {row['visitor_hash'][:8]}",
-                    "path": row["path"],
-                    "visitedAt": row["visited_at"],
-                }
-                for row in recent_visits
-            ],
-            "impersonationSessions": impersonated_count,
-        }
-    )
 
 
 @app.post("/api/admin/images")
@@ -1697,6 +1703,10 @@ def admin_upload_image() -> Any:
         return jsonify({"error": "Upload a JPG, PNG, or WebP image."}), 400
     if image.mimetype not in {"image/jpeg", "image/png", "image/webp"}:
         return jsonify({"error": "The selected file is not a supported image."}), 400
+    head = image.stream.read(12)
+    image.stream.seek(0)
+    if not (head.startswith(b"\xff\xd8\xff") or head.startswith(b"\x89PNG") or head[8:12] == b"WEBP"):
+        return jsonify({"error": "The selected file is not a supported image."}), 400
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     saved_name = f"{uuid.uuid4().hex}{extension}"
     image.save(UPLOAD_DIR / saved_name)
@@ -1706,6 +1716,24 @@ def admin_upload_image() -> Any:
 @app.get("/uploads/<path:filename>")
 def uploaded_image(filename: str) -> Any:
     return send_from_directory(UPLOAD_DIR, filename)
+
+
+app.register_blueprint(create_admin_blueprint(
+    get_db, require_admin, UPLOAD_DIR, DATA_DIR, password_ok, password_fingerprint))
+
+
+@app.after_request
+def log_customer_problems(response: Any) -> Any:
+    """Every failed checkout, payment or server error shows up in Admin > Problems."""
+    path = request.path
+    if path.startswith("/api/") and not path.startswith(("/api/admin", "/api/report")):
+        money = path.startswith(("/api/orders", "/api/payments"))
+        if response.status_code >= 500 or (money and response.status_code >= 400):
+            body = response.get_json(silent=True) if response.is_json else None
+            kind = "payment" if path.startswith("/api/payments") else "checkout" if money else "server"
+            record_problem(get_db, kind, (body or {}).get("error") or f"Error {response.status_code}",
+                           path, f"HTTP {response.status_code}")
+    return response
 
 
 initialize_database()
