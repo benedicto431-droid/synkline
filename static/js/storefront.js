@@ -12,7 +12,7 @@
    - Product detail: gallery, thumbs, specs, assistant, similar
    - AI assistant chat on product page
    - Guest checkout, M-Pesa, offline payment, payment polling
-   - Admin: login, products, brands, orders, analytics, settings
+   - Admin lives separately: /admin (admin.js)
    - Impersonation: "View as customer" banner + toggle
    - Visit tracking, toast notifications, reduced motion
    ============================================================ */
@@ -28,40 +28,11 @@
   const COMPARE_KEY = "synkline-compare";
   const MAX_COMPARE = 4;
 
-  const WHATSAPP_NUMBER = "254799095244";
-  const TIKTOK_URL = "https://www.tiktok.com/@laptoplace";
-  const LOGO_URL = "/static/images/laptop1.jpg";
-
-  const HERO_SLIDES = [
-    {
-      image: "/static/images/laptop 1.jpg",
-      eyebrow: "New Arrivals",
-      title: "Shop Smart. Work Better.",
-      text: "Carefully selected laptops with real specs and honest pricing.",
-      cta: "Browse Laptops",
-    },
-    {
-      image: "/static/images/laptop 2.jpg",
-      eyebrow: "Creator Series",
-      title: "Built for Creators.",
-      text: "Color-rich displays and dedicated graphics for editing and design.",
-      cta: "Explore Creator",
-    },
-    {
-      image: "/static/images/laptop 3.jpg",
-      eyebrow: "2-in-1 Flex",
-      title: "Work Anywhere.",
-      text: "Touchscreen laptops that move between work, reading, and sketching.",
-      cta: "See 2-in-1",
-    },
-    {
-      image: "/static/images/laptop 4.jpg",
-      eyebrow: "Free Delivery",
-      title: "Countrywide Delivery.",
-      text: "Order as a guest — no account needed.",
-      cta: "Shop Now",
-    },
-  ];
+  // Website text, contacts and slides are edited in Admin > Website.
+  const site = () => state.settings.site || {};
+  const slides = () => site().heroSlides || [];
+  const waLink = () => `https://wa.me/${encodeURIComponent(site().whatsapp || "")}`;
+  const telLink = () => `tel:${String(site().phone || "").replace(/[^+\d]/g, "")}`;
 
   // ============================================================
   // HELPERS
@@ -111,7 +82,9 @@
   const state = {
    receiptData: null,
     receiptLoading: false,
-    route: "/",
+    route: location.pathname,
+    categories: [],
+    videos: [],
     productId: null,
     products: [],
     filteredProducts: [],
@@ -132,18 +105,6 @@
     orderResult: null,
     paymentStatus: null,
     paymentMessage: null,
-    adminSession: null,
-    adminAuthed: false,
-    adminTab: "products",
-    adminProducts: [],
-    adminBrands: [],
-    adminOrders: [],
-    adminAnalytics: null,
-    adminSettings: null,
-    adminLoginError: "",
-    adminEditing: null,
-    adminBrandEditing: null,
-    adminLoading: false,
     impersonating: false,
     impersonationVisitorId: null,
     contactFabOpen: false,
@@ -290,6 +251,8 @@
   function navigate(path) {
     history.pushState({}, "", path);
     state.route = path;
+    trackVisit(path);
+    window.scrollTo(0, 0);
     handleRoute();
   }
   window.addEventListener("popstate", () => {
@@ -305,8 +268,6 @@
       render();
     } else if (path === "/compare") {
       render();
-    } else if (path === "/admin") {
-      initAdmin();
     } else {
       state.productId = null;
       render();
@@ -330,17 +291,17 @@
   // HEADER
   // ============================================================
   function renderTopbar() {
-    return `<div class="ppk-topbar"><div class="container"><span>🚚 Free Countrywide Delivery on Any Laptop You Purchase</span><div class="ppk-contact"><a href="tel:+${WHATSAPP_NUMBER}">📞 +254 799 095 244</a><a href="mailto:info@laptopplacekenya.co.ke">✉️ info@laptopplacekenya.co.ke</a></div></div></div>`;
+    return `<div class="ppk-topbar"><div class="container"><span>${escapeHtml(site().topbarText)}</span><div class="ppk-contact"><a href="${escapeHtml(telLink())}">📞 ${escapeHtml(site().phone)}</a><a href="mailto:${escapeHtml(site().email)}">✉️ ${escapeHtml(site().email)}</a></div></div></div>${site().announcement ? `<div class="ppk-announcement">${escapeHtml(site().announcement)}</div>` : ""}`;
   }
 
   function renderHeader() {
     const count = cartCount();
     return `${renderImpersonationBanner()}<header class="ppk-header"><div class="container"><div class="ppk-header-row">
-      <a class="ppk-logo" href="/" data-nav="/"><img src="${LOGO_URL}" alt="LaptopPlace Kenya" onerror="this.style.display='none';this.nextElementSibling.style.display='inline'" /><span style="display:none">Laptop<span>Place</span> Kenya</span></a>
+      <a class="ppk-logo" href="/" data-nav="/">${site().logoUrl ? `<img src="${escapeHtml(safeImage(site().logoUrl))}" alt="${escapeHtml(site().storeName)}" />` : escapeHtml(site().storeName)}</a>
       <form class="ppk-search" id="search-form"><input type="search" id="search-input" placeholder="Search laptops, brands, specs…" value="${escapeHtml(state.search)}" /><button type="submit"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</button></form>
       <div class="ppk-actions">
         <button class="ppk-action" id="open-cart-btn" aria-label="Open cart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg><span>Cart</span>${count > 0 ? `<span class="ppk-badge">${count}</span>` : ""}</button>
-        <a class="ppk-action" href="/admin" data-nav="/admin" aria-label="Admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>Account</span></a>
+        <a class="ppk-action" href="/admin" aria-label="Admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>Account</span></a>
       </div>
     </div>${renderCompareTray()}</div></header>`;
   }
@@ -387,8 +348,10 @@
   // HERO CAROUSEL
   // ============================================================
   function renderHeroCarousel() {
+    if (!slides().length) return "";
+    state.heroIndex %= slides().length;
     return `<section class="ppk-hero-carousel" id="hero-carousel">
-      <div class="ppk-hero-slides" id="hero-slides">${HERO_SLIDES.map(
+      <div class="ppk-hero-slides" id="hero-slides" style="transform:translateX(-${state.heroIndex * 100}%)">${slides().map(
         (s) =>
           `<div class="ppk-hero-slide"><img src="${escapeHtml(
             s.image
@@ -406,7 +369,7 @@
       ).join("")}</div>
       <button class="ppk-hero-arrow ppk-hero-prev" id="hero-prev" aria-label="Previous slide">‹</button>
       <button class="ppk-hero-arrow ppk-hero-next" id="hero-next" aria-label="Next slide">›</button>
-      <div class="ppk-hero-dots" id="hero-dots">${HERO_SLIDES.map(
+      <div class="ppk-hero-dots" id="hero-dots">${slides().map(
         (_, i) =>
           `<button class="ppk-hero-dot ${
             i === state.heroIndex ? "active" : ""
@@ -419,8 +382,9 @@
 
   function startHeroTimer() {
     stopHeroTimer();
+    if (slides().length < 2 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     state.heroTimer = setInterval(() => {
-      state.heroIndex = (state.heroIndex + 1) % HERO_SLIDES.length;
+      state.heroIndex = (state.heroIndex + 1) % slides().length;
       updateHeroCarousel();
     }, 4000);
   }
@@ -442,17 +406,12 @@
   // FEATURE STRIP
   // ============================================================
   function renderFeatures() {
-    const items = [
-      { icon: "🚚", title: "Free Countrywide Delivery", text: "On every laptop you purchase." },
-      { icon: "🛡️", title: "Genuine Products", text: "Real specs, real stock, real warranty." },
-      { icon: "💬", title: "Expert Support", text: "Chat with us before you buy." },
-      { icon: "💳", title: "Flexible Payment", text: "M-Pesa or pay on delivery." },
-    ];
+    const items = site().features || [];
     return `<section class="ppk-features">${items
       .map(
         (i) => `<div class="ppk-feature">
-          <div class="ppk-feature-icon">${i.icon}</div>
-          <div><h3>${i.title}</h3><p>${i.text}</p></div>
+          <div class="ppk-feature-icon">${escapeHtml(i.icon)}</div>
+          <div><h3>${escapeHtml(i.title)}</h3><p>${escapeHtml(i.text)}</p></div>
         </div>`
       )
       .join("")}</section>`;
@@ -462,15 +421,8 @@
   // FILTER BAR
   // ============================================================
   function renderFilterbar() {
-    const cats = ["", "Everyday", "Creator", "2-in-1", "Performance"];
+    const cats = ["", ...state.categories];
     const active = (state.category || "").toLowerCase();
-    const labels = {
-      "": "All Laptops",
-      Everyday: "Everyday",
-      Creator: "Creator",
-      "2-in-1": "2-in-1",
-      Performance: "Performance",
-    };
     const total = state.filteredProducts.length;
     return `<div class="ppk-filterbar">
       <div class="ppk-chips">${cats
@@ -478,7 +430,7 @@
           const isActive = (c || "").toLowerCase() === active;
           return `<button class="ppk-chip ${
             isActive ? "active" : ""
-          }" data-category="${escapeHtml(c)}">${escapeHtml(labels[c])}</button>`;
+          }" data-category="${escapeHtml(c)}">${escapeHtml(c || "All Laptops")}</button>`;
         })
         .join("")}</div>
       <div class="ppk-filter-meta">Showing <strong>${total}</strong> laptop${
@@ -542,10 +494,10 @@
       o ? "open" : ""
     }" id="contact-fab">
       <div class="ppk-contact-fab-menu">
-        <a class="ppk-contact-fab-link ppk-wa" href="https://wa.me/${WHATSAPP_NUMBER}" target="_blank" rel="noopener">
+        <a class="ppk-contact-fab-link ppk-wa" href="${escapeHtml(waLink())}" target="_blank" rel="noopener">
           <span class="ppk-fab-icon"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/></svg></span>Chat on WhatsApp</a>
-        <a class="ppk-contact-fab-link ppk-tt" href="${TIKTOK_URL}" target="_blank" rel="noopener">
-          <span class="ppk-fab-icon"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.59 6.69a4.83 4.83 0 01-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 01-5.2 1.74 2.89 2.89 0 012.31-4.64 2.93 2.93 0 01.88.13V9.4a6.84 6.84 0 00-1-.05A6.33 6.33 0 005 20.1a6.34 6.34 0 0010.86-4.43v-7a8.16 8.16 0 004.77 1.52v-3.4a4.85 4.85 0 01-1-.1z"/></svg></span>Follow on TikTok</a>
+        ${site().tiktokUrl ? `<a class="ppk-contact-fab-link ppk-tt" href="${escapeHtml(site().tiktokUrl)}" target="_blank" rel="noopener">
+          <span class="ppk-fab-icon"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19.59 6.69a4.83 4.83 0 01-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 01-5.2 1.74 2.89 2.89 0 012.31-4.64 2.93 2.93 0 01.88.13V9.4a6.84 6.84 0 00-1-.05A6.33 6.33 0 005 20.1a6.34 6.34 0 0010.86-4.43v-7a8.16 8.16 0 004.77 1.52v-3.4a4.85 4.85 0 01-1-.1z"/></svg></span>Follow on TikTok</a>` : ""}
       </div>
       <button class="ppk-contact-fab-toggle" id="contact-fab-toggle" type="button" aria-expanded="${o}" aria-label="${
       o ? "Close contact options" : "Open contact options"
@@ -557,7 +509,7 @@
   }
 
   function renderWeonline() {
-    return `<div class="ppk-weonline"><div class="ppk-weonline-bubble"><strong>We're Online! 🙋</strong>Do you need help buying?<a href="https://wa.me/${WHATSAPP_NUMBER}" target="_blank" rel="noopener">Chat with us →</a></div></div>`;
+    return `<div class="ppk-weonline"><div class="ppk-weonline-bubble"><strong>We're Online! 🙋</strong>Do you need help buying?<a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">Chat with us →</a></div></div>`;
   }
 
   function renderCartDrawer() {
@@ -619,22 +571,40 @@
   }
 
   function renderFooter() {
+    const social = [["TikTok", site().tiktokUrl], ["Facebook", site().facebookUrl], ["Instagram", site().instagramUrl], ["YouTube", site().youtubeUrl]]
+      .filter(([, url]) => url)
+      .map(([name, url]) => `<a href="${escapeHtml(url)}" target="_blank" rel="noopener">${name}</a>`)
+      .join("");
     return `<footer class="ppk-footer"><div class="container"><div class="ppk-footer-grid">
-      <div><h4>LaptopPlace Kenya</h4><p>Your trusted source for genuine laptops and accessories in Kenya.</p></div>
+      <div><h4>${escapeHtml(site().storeName)}</h4><p>${escapeHtml(site().footerText)}</p>${social}</div>
       <div><h4>Shop</h4><a href="#" data-brand="">All Laptops</a>${state.brands
         .slice(0, 4)
         .map((b) => `<a href="#" data-brand="${escapeHtml(b.slug)}">${escapeHtml(b.name)}</a>`)
         .join("")}</div>
-      <div><h4>Support</h4><a href="tel:+${WHATSAPP_NUMBER}">Call Us</a><a href="mailto:info@laptopplacekenya.co.ke">Email Us</a><a href="/checkout" data-nav="/checkout">Checkout</a><a href="/admin" data-nav="/admin">Admin</a></div>
-      <div><h4>Contact</h4><a href="tel:+${WHATSAPP_NUMBER}">📞 +254 799 095 244</a><a href="mailto:info@laptopplacekenya.co.ke">✉️ info@laptopplacekenya.co.ke</a><p style="margin-top:6px">Nairobi, Kenya</p></div>
-    </div><div class="ppk-footer-bottom">© ${new Date().getFullYear()} LaptopPlace Kenya. All rights reserved.</div></div></footer>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}`;
+      <div><h4>Support</h4><a href="${escapeHtml(telLink())}">Call Us</a><a href="mailto:${escapeHtml(site().email)}">Email Us</a><a href="/checkout" data-nav="/checkout">Checkout</a><a href="#" data-report>Report a problem</a><a href="/admin">Admin</a></div>
+      <div><h4>Contact</h4><a href="${escapeHtml(telLink())}">📞 ${escapeHtml(site().phone)}</a><a href="mailto:${escapeHtml(site().email)}">✉️ ${escapeHtml(site().email)}</a><p style="margin-top:6px">${escapeHtml(site().location)}</p></div>
+    </div><div class="ppk-footer-bottom">© ${new Date().getFullYear()} ${escapeHtml(site().storeName)}. All rights reserved.</div></div></footer>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}`;
+  }
+
+  // Videos uploaded in the admin. With a product id, only that product's videos.
+  function renderVideos(productId) {
+    const list = state.videos.filter((v) => !productId || v.productId === productId);
+    if (!list.length) return "";
+    return `<section class="ppk-section"><div class="ppk-section-head"><h2>Videos</h2></div><div class="ppk-videos">${list
+      .map((v) => `<figure><video src="${escapeHtml(v.url)}" controls preload="metadata" playsinline></video><figcaption><strong>${escapeHtml(v.title)}</strong><p>${escapeHtml(v.description)}</p></figcaption></figure>`)
+      .join("")}</div></section>`;
+  }
+
+  function renderAbout() {
+    if (!site().aboutText) return "";
+    return `<section class="ppk-section ppk-panel"><h2>${escapeHtml(site().aboutTitle || "About us")}</h2><p class="ppk-about">${escapeHtml(site().aboutText)}</p></section>`;
   }
 
   function renderHome() {
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${renderHeroCarousel()}${renderFeatures()}${renderFilterbar()}${renderProductGrid(
       state.filteredProducts,
       state.gridTitle
-    )}</main>${renderFooter()}`;
+    )}${renderVideos()}${renderAbout()}</main>${renderFooter()}`;
   }
 
   // ============================================================
@@ -730,6 +700,7 @@
           ${renderAssistant()}
         </div>
       </div>
+      ${renderVideos(p.id)}
       <section class="ppk-section">
         <div class="ppk-section-head"><h2>Similar laptops</h2></div>
         <div id="similar-grid" class="ppk-similar-grid"></div>
@@ -1009,284 +980,6 @@
     </main>${renderFooter()}`;
   }
   // ============================================================
-  // ADMIN
-  // ============================================================
-  function renderAdmin() {
-    if (!state.adminSession) {
-      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">
-        <div class="ppk-admin-login-wrap">
-          <div class="ppk-panel">
-            <h2>Admin sign in</h2>
-            <p class="ppk-panel-copy">Enter your administrator credentials.</p>
-            <form id="admin-login-form">
-              <label class="ppk-label">Username<input class="ppk-field" name="username" value="admin" autocomplete="username" /></label>
-              <label class="ppk-label" style="margin-top:10px">Password<input class="ppk-field" name="password" type="password" autocomplete="current-password" /></label>
-              ${
-                state.adminLoginError
-                  ? `<div class="ppk-notice error">${escapeHtml(
-                      state.adminLoginError
-                    )}</div>`
-                  : ""
-              }
-              <button class="ppk-btn ppk-btn-primary ppk-btn-block" type="submit" style="margin-top:14px">Sign in</button>
-            </form>
-            ${
-              state.adminSession && state.adminSession.configured === false
-                ? `<div class="ppk-notice warning" style="margin-top:14px">Admin access isn't configured yet. Add a strong <code>ADMIN_PASSWORD</code> through project secrets.</div>`
-                : ""
-            }
-          </div>
-        </div>
-      </main>${renderFooter()}`;
-    }
-    return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container ppk-admin-page">
-      <div class="ppk-admin-heading"><h1>Store admin</h1><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="ppk-btn" id="admin-impersonate-btn">👁️ View as customer</button><button class="ppk-btn" id="admin-logout-btn">Sign out</button></div></div>
-      <div class="ppk-admin-layout">
-        <nav class="ppk-admin-nav">${["products", "brands", "orders", "analytics", "settings"]
-          .map(
-            (t) =>
-              `<button class="ppk-admin-tab ${
-                state.adminTab === t ? "active" : ""
-              }" data-admin-tab="${t}">${
-                {
-                  products: "📦 Products",
-                  brands: "🏷️ Brands",
-                  orders: "🧾 Orders",
-                  analytics: "📊 Analytics",
-                  settings: "⚙️ Settings",
-                }[t]
-              }</button>`
-          )
-          .join("")}</nav>
-        <section>${
-          state.adminTab === "products"
-            ? renderAdminProducts()
-            : state.adminTab === "brands"
-            ? renderAdminBrands()
-            : state.adminTab === "orders"
-            ? renderAdminOrders()
-            : state.adminTab === "analytics"
-            ? renderAdminAnalytics()
-            : renderAdminSettings()
-        }</section>
-      </div>
-    </main>${renderFooter()}`;
-  }
-
-  function renderAdminProducts() {
-    return `<div class="ppk-panel"><div class="ppk-section-head"><h2>Products</h2><button class="ppk-btn ppk-btn-primary ppk-btn-sm" id="admin-new-product-btn">+ New product</button></div><div class="ppk-admin-table-wrap"><table class="ppk-admin-table"><thead><tr><th>Product</th><th>Category</th><th>Price</th><th>Stock</th><th>Featured</th><th></th></tr></thead><tbody>${
-      state.adminProducts.length
-        ? state.adminProducts
-            .map(
-              (p) =>
-                `<tr><td><div class="ppk-admin-product"><img src="${escapeHtml(
-                  safeImage(p.images?.[0])
-                )}" alt="" /><span>${escapeHtml(
-                  p.name
-                )}</span></div></td><td>${escapeHtml(
-                  p.category
-                )}</td><td>${money(p.price)}</td><td>${
-                  p.stock
-                }</td><td>${
-                  p.featured ? "Yes" : "No"
-                }</td><td><button class="ppk-btn ppk-btn-sm" data-admin-edit-product="${escapeHtml(
-                  p.id
-                )}">Edit</button><button class="ppk-btn ppk-btn-sm ppk-btn-danger" data-admin-delete-product="${escapeHtml(
-                  p.id
-                )}">Delete</button></td></tr>`
-            )
-            .join("")
-        : `<tr><td colspan="6"><div class="ppk-empty">No products yet.</div></td></tr>`
-    }</tbody></table></div>${renderAdminProductEditor()}</div>`;
-  }
-
-  function renderAdminProductEditor() {
-    if (!state.adminEditing) return "";
-    const p = state.adminEditing;
-    return `<div class="ppk-panel" id="product-editor-panel" style="margin-top:16px">
-      <h2>${p.id ? "Edit product" : "New product"}</h2>
-      <form id="product-editor-form">
-        <div class="ppk-editor-grid">
-          <label class="ppk-label">Name<input class="ppk-field" name="name" value="${escapeHtml(
-            p.name || ""
-          )}" required /></label>
-          <label class="ppk-label">Brand<select class="ppk-select" name="brand" required>${state.brands
-            .map(
-              (b) =>
-                `<option value="${escapeHtml(b.name)}" ${
-                  (p.brand || "").toLowerCase() === b.name.toLowerCase()
-                    ? "selected"
-                    : ""
-                }>${escapeHtml(b.name)}</option>`
-            )
-            .join("")}</select></label>
-          <label class="ppk-label">Category<input class="ppk-field" name="category" value="${escapeHtml(
-            p.category || ""
-          )}" required /></label>
-          <label class="ppk-label">Price (KES)<input class="ppk-field" name="price" type="number" min="0" step="1" value="${
-            p.price ?? ""
-          }" required /></label>
-          <label class="ppk-label">Stock<input class="ppk-field" name="stock" type="number" min="0" step="1" value="${
-            p.stock ?? 0
-          }" required /></label>
-          <label class="ppk-label">Featured<select class="ppk-select" name="featured"><option value="false" ${
-            p.featured ? "" : "selected"
-          }>No</option><option value="true" ${
-      p.featured ? "selected" : ""
-    }>Yes</option></select></label>
-          <label class="ppk-label ppk-label-full">Description<textarea class="ppk-textarea" name="description" required>${escapeHtml(
-            p.description || ""
-          )}</textarea></label>
-          <label class="ppk-label ppk-label-full">Image URLs (one per line)<textarea class="ppk-textarea" name="images" placeholder="/static/images/laptop 1.jpg">${escapeHtml(
-            (p.images || []).join("\n")
-          )}</textarea></label>
-          <label class="ppk-label ppk-label-full">Specs (JSON)<textarea class="ppk-textarea" name="specs" placeholder='{"Screen":"14 inch"}'>${escapeHtml(
-            JSON.stringify(p.specs || {}, null, 2)
-          )}</textarea></label>
-        </div>
-        <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
-          <button class="ppk-btn ppk-btn-primary" type="submit">${
-            p.id ? "Save changes" : "Create product"
-          }</button>
-          <button class="ppk-btn" type="button" id="product-editor-cancel">Cancel</button>
-        </div>
-      </form>
-    </div>`;
-  }
-
-  function renderAdminBrands() {
-    return `<div class="ppk-panel">
-      <div class="ppk-section-head">
-        <h2>Brand tabs</h2>
-        <button class="ppk-btn ppk-btn-primary ppk-btn-sm" id="admin-new-brand-btn">+ New brand</button>
-      </div>
-      <div class="ppk-admin-table-wrap">
-        <table class="ppk-admin-table">
-          <thead><tr><th>Name</th><th>Slug</th><th>Order</th><th>Active</th><th></th></tr></thead>
-          <tbody>${
-            state.adminBrands.length
-              ? state.adminBrands
-                  .map(
-                    (b) =>
-                      `<tr>
-                        <td><strong>${escapeHtml(b.name)}</strong></td>
-                        <td><code>${escapeHtml(b.slug)}</code></td>
-                        <td>${b.sortOrder}</td>
-                        <td>${b.active ? "Yes" : "No"}</td>
-                        <td>
-                          <button class="ppk-btn ppk-btn-sm" data-admin-edit-brand="${b.id}">Edit</button>
-                          <button class="ppk-btn ppk-btn-sm ppk-btn-danger" data-admin-delete-brand="${b.id}">Delete</button>
-                        </td>
-                      </tr>`
-                  )
-                  .join("")
-              : `<tr><td colspan="5"><div class="ppk-empty">No brands yet.</div></td></tr>`
-          }</tbody>
-        </table>
-      </div>
-      ${renderAdminBrandEditor()}
-    </div>`;
-  }
-
-  function renderAdminBrandEditor() {
-    if (!state.adminBrandEditing) return "";
-    const b = state.adminBrandEditing;
-    return `<div class="ppk-panel" style="margin-top:16px">
-      <h2>${b.id ? "Edit brand" : "New brand"}</h2>
-      <form id="brand-editor-form">
-        <div class="ppk-editor-grid">
-          <label class="ppk-label">Name
-            <input class="ppk-field" name="name" value="${escapeHtml(b.name || "")}" required maxlength="40" />
-          </label>
-          <label class="ppk-label">Sort order
-            <input class="ppk-field" name="sortOrder" type="number" min="0" step="1" value="${b.sortOrder ?? 0}" />
-          </label>
-          <label class="ppk-label">Active
-            <select class="ppk-select" name="active">
-              <option value="true" ${b.active ? "selected" : ""}>Yes</option>
-              <option value="false" ${b.active ? "" : "selected"}>No</option>
-            </select>
-          </label>
-        </div>
-        <div style="margin-top:14px;display:flex;gap:10px;flex-wrap:wrap">
-          <button class="ppk-btn ppk-btn-primary" type="submit">${b.id ? "Save changes" : "Create brand"}</button>
-          <button class="ppk-btn" type="button" id="brand-editor-cancel">Cancel</button>
-        </div>
-      </form>
-    </div>`;
-  }
-
-  function renderAdminOrders() {
-    return `<div class="ppk-panel"><div class="ppk-section-head"><h2>Orders</h2></div><div class="ppk-metrics"><div class="ppk-metric"><span>Total orders</span><strong>${
-      state.adminOrders.length
-    }</strong></div><div class="ppk-metric"><span>Paid</span><strong>${
-      state.adminOrders.filter((o) => o.paymentStatus === "paid").length
-    }</strong></div><div class="ppk-metric"><span>Unpaid</span><strong>${
-      state.adminOrders.filter((o) => o.paymentStatus !== "paid").length
-    }</strong></div></div><div class="ppk-admin-table-wrap"><table class="ppk-admin-table"><thead><tr><th>Reference</th><th>Customer</th><th>Items</th><th>Total</th><th>Method</th><th>Payment</th><th></th></tr></thead><tbody>${
-      state.adminOrders.length
-        ? state.adminOrders
-            .map(
-              (o) =>
-                `<tr><td><code>${escapeHtml(
-                  o.reference
-                )}</code></td><td><div>${escapeHtml(
-                  o.name
-                )}</div><div class="ppk-order-meta">${escapeHtml(
-                  o.email
-                )}</div></td><td>${o.items.length} item${
-                  o.items.length === 1 ? "" : "s"
-                }</td><td>${money(
-                  o.total
-                )}</td><td><span class="ppk-method-tag">${escapeHtml(
-                  o.paymentMethod
-                )}</span></td><td><span class="ppk-status-pill ppk-status-${escapeHtml(
-                  (o.paymentStatus || "").toLowerCase()
-                )}">${escapeHtml(
-                  o.paymentStatus
-                )}</span></td><td>${
-                  o.paymentMethod === "offline"
-                    ? `<button class="ppk-btn ppk-btn-sm" data-admin-toggle-payment="${escapeHtml(
-                        o.reference
-                      )}" data-current="${escapeHtml(o.paymentStatus)}">${
-                        o.paymentStatus === "paid" ? "Mark unpaid" : "Mark paid"
-                      }</button>`
-                    : ""
-                }</td></tr>`
-            )
-            .join("")
-        : `<tr><td colspan="7"><div class="ppk-empty">No orders yet.</div></td></tr>`
-    }</tbody></table></div></div>`;
-  }
-
-  function renderAdminAnalytics() {
-    const a = state.adminAnalytics;
-    if (!a)
-      return `<div class="ppk-panel"><div class="ppk-empty">Loading analytics…</div></div>`;
-    return `<div class="ppk-panel"><div class="ppk-section-head"><h2>Analytics</h2></div><div class="ppk-metrics"><div class="ppk-metric"><span>Total visits</span><strong>${a.totalVisits}</strong></div><div class="ppk-metric"><span>Unique visitors</span><strong>${a.uniqueVisitors}</strong></div><div class="ppk-metric"><span>Impersonation sessions</span><strong>${
-      a.impersonationSessions || 0
-    }</strong></div></div><h3 style="font-size:14px;margin:16px 0 8px">Top pages</h3><div class="ppk-admin-table-wrap"><table class="ppk-admin-table"><thead><tr><th>Path</th><th>Views</th></tr></thead><tbody>${
-      a.topPages.length
-        ? a.topPages
-            .map(
-              (p) =>
-                `<tr><td><code>${escapeHtml(p.path)}</code></td><td>${
-                  p.views
-                }</td></tr>`
-            )
-            .join("")
-        : `<tr><td colspan="2"><div class="ppk-empty">No page visits yet.</div></td></tr>`
-    }</tbody></table></div></div>`;
-  }
-
-  function renderAdminSettings() {
-    const accent = state.adminSettings?.accentColor || state.settings.accentColor;
-    return `<div class="ppk-panel"><div class="ppk-section-head"><h2>Store settings</h2></div><form id="admin-settings-form"><label class="ppk-label">Accent color<input type="color" name="accentColor" value="${escapeHtml(
-      accent
-    )}" style="width:70px;height:42px;padding:3px;border:1px solid var(--ppk-border);border-radius:6px;background:#fff" /></label><button class="ppk-btn ppk-btn-primary" type="submit" style="margin-top:14px">Save settings</button></form></div>`;
-  }
-
-  // ============================================================
   // RENDER
   // ============================================================
   function render() {
@@ -1299,8 +992,6 @@
       app.innerHTML = renderDetail();
       loadSimilarProducts();
       scrollAssistantToBottom();
-    } else if (state.route === "/admin") {
-      app.innerHTML = renderAdmin();
     } else {
       app.innerHTML = renderHome();
       startHeroTimer();
@@ -1313,11 +1004,15 @@
   // ============================================================
   async function loadInitial() {
     try {
-      const [products, settings, brands] = await Promise.all([
+      const [products, settings, brands, categories, videos] = await Promise.all([
         api("/api/products"),
         api("/api/settings"),
         api("/api/brands"),
+        api("/api/categories"),
+        api("/api/videos"),
       ]);
+      state.categories = categories;
+      state.videos = videos;
       state.products = products;
       state.settings = settings;
       state.brands = brands;
@@ -1401,7 +1096,7 @@
     try {
       await api("/api/track", {
         method: "POST",
-        body: JSON.stringify({ visitorId: state.visitorId, path }),
+        body: JSON.stringify({ visitorId: state.visitorId, path, referrer: document.referrer }),
       });
     } catch {}
   }
@@ -1434,6 +1129,11 @@
   }
 
   function handleClick(e) {
+    if (e.target.closest("[data-report]")) {
+      e.preventDefault();
+      openReport();
+      return;
+    }
     const fab = e.target.closest("#contact-fab-toggle");
     if (fab) {
       state.contactFabOpen = !state.contactFabOpen;
@@ -1526,14 +1226,14 @@
     }
     if (e.target.closest("#hero-prev")) {
       state.heroIndex =
-        (state.heroIndex - 1 + HERO_SLIDES.length) % HERO_SLIDES.length;
+        (state.heroIndex - 1 + slides().length) % slides().length;
       updateHeroCarousel();
       stopHeroTimer();
       startHeroTimer();
       return;
     }
     if (e.target.closest("#hero-next")) {
-      state.heroIndex = (state.heroIndex + 1) % HERO_SLIDES.length;
+      state.heroIndex = (state.heroIndex + 1) % slides().length;
       updateHeroCarousel();
       stopHeroTimer();
       startHeroTimer();
@@ -1610,97 +1310,19 @@
       return;
     }
 
-    const at = e.target.closest("[data-admin-tab]");
-    if (at) {
-      state.adminTab = at.dataset.adminTab;
-      loadAdminTab();
-      return;
-    }
-    if (e.target.closest("#admin-logout-btn")) {
-      adminLogout();
-      return;
-    }
-    if (e.target.closest("#admin-impersonate-btn")) {
-      startImpersonation();
-      return;
-    }
-    if (e.target.closest("#admin-new-product-btn")) {
-      state.adminEditing = {
-        name: "",
-        brand: state.brands[0]?.name || "",
-        category: "",
-        price: 0,
-        stock: 0,
-        description: "",
-        images: [],
-        specs: {},
-        featured: false,
-      };
-      render();
-      return;
-    }
-    const eb = e.target.closest("[data-admin-edit-product]");
-    if (eb) {
-      const p = state.adminProducts.find(
-        (x) => x.id === eb.dataset.adminEditProduct
-      );
-      if (p) {
-        state.adminEditing = { ...p };
-        render();
-      }
-      return;
-    }
-    const db = e.target.closest("[data-admin-delete-product]");
-    if (db) {
-      deleteAdminProduct(db.dataset.adminDeleteProduct);
-      return;
-    }
-    if (e.target.closest("#product-editor-cancel")) {
-      state.adminEditing = null;
-      render();
-      return;
-    }
-    if (e.target.closest("#admin-new-brand-btn")) {
-      state.adminBrandEditing = { name: "", sortOrder: 0, active: true };
-      render();
-      return;
-    }
-    const be = e.target.closest("[data-admin-edit-brand]");
-    if (be) {
-      const b = state.adminBrands.find(
-        (x) => x.id === Number(be.dataset.adminEditBrand)
-      );
-      if (b) {
-        state.adminBrandEditing = { ...b };
-        render();
-      }
-      return;
-    }
-    const bd = e.target.closest("[data-admin-delete-brand]");
-    if (bd) {
-      deleteAdminBrand(Number(bd.dataset.adminDeleteBrand));
-      return;
-    }
-    if (e.target.closest("#brand-editor-cancel")) {
-      state.adminBrandEditing = null;
-      render();
-      return;
-    }
-    const pt = e.target.closest("[data-admin-toggle-payment]");
-    if (pt) {
-      toggleOfflinePayment(
-        pt.dataset.adminTogglePayment,
-        pt.dataset.current
-      );
-      return;
-    }
   }
 
   function handleSubmit(e) {
+    if (e.target.id === "report-form") {
+      e.preventDefault();
+      sendReport(e.target);
+      return;
+    }
     if (e.target.id === "search-form") {
       e.preventDefault();
       state.search = document.querySelector("#search-input").value.trim();
       applyFilters();
+      if (state.search && !state.filteredProducts.length) report("search", `No results for “${state.search}”`);
       if (state.route !== "/") navigate("/");
       else {
         render();
@@ -1718,26 +1340,6 @@
     if (e.target.id === "assistant-form") {
       e.preventDefault();
       askAssistant();
-      return;
-    }
-    if (e.target.id === "admin-login-form") {
-      e.preventDefault();
-      adminLogin(e.target);
-      return;
-    }
-    if (e.target.id === "product-editor-form") {
-      e.preventDefault();
-      saveProduct(e.target);
-      return;
-    }
-    if (e.target.id === "brand-editor-form") {
-      e.preventDefault();
-      saveBrand(e.target);
-      return;
-    }
-    if (e.target.id === "admin-settings-form") {
-      e.preventDefault();
-      saveSettings(e.target);
       return;
     }
   }
@@ -1974,202 +1576,46 @@
   }
 
   // ============================================================
-  // ADMIN
+  // PROBLEM REPORTING (shown in Admin > Problems)
   // ============================================================
-  async function initAdmin() {
-    state.adminSession = null;
-    state.adminAuthed = false;
-    state.adminLoginError = "";
-    try {
-      const s = await api("/api/admin/session");
-      state.adminSession = s;
-      state.adminAuthed = Boolean(s.authenticated);
-      if (state.adminAuthed) await loadAdminTab();
-      else render();
-    } catch {
-      state.adminSession = { configured: true, authenticated: false };
-      render();
-    }
+  function report(kind, message, extra = {}) {
+    return api("/api/report", {
+      method: "POST",
+      body: JSON.stringify({ kind, message, page: location.pathname, ...extra }),
+    });
   }
 
-  async function adminLogin(form) {
-    const d = Object.fromEntries(new FormData(form).entries());
-    state.adminLoginError = "";
-    render();
+  let errorsSent = 0;
+  const reportError = (message, detail) => {
+    if (errorsSent++ < 3) report("browser", String(message), { detail: String(detail || "") }).catch(() => {});
+  };
+  window.addEventListener("error", (e) => reportError(e.message, `${e.filename}:${e.lineno}`));
+  window.addEventListener("unhandledrejection", (e) => reportError(e.reason?.message || e.reason, e.reason?.stack));
+
+  function openReport() {
+    document.querySelector("#report-dialog")?.remove();
+    const d = document.createElement("dialog");
+    d.id = "report-dialog";
+    d.className = "ppk-report";
+    d.innerHTML = `<form id="report-form"><h2>Report a problem</h2>
+      <label class="ppk-label">What went wrong?<textarea class="ppk-textarea" name="message" required maxlength="500"></textarea></label>
+      <label class="ppk-label">Phone or email (optional)<input class="ppk-field" name="contact" maxlength="120"></label>
+      <div><button class="ppk-btn ppk-btn-primary" type="submit">Send</button> <button class="ppk-btn" type="submit" formmethod="dialog" formnovalidate>Cancel</button></div></form>`;
+    // Cancel closes the dialog without sending.
+    d.querySelector("[formnovalidate]").addEventListener("click", (e) => { e.preventDefault(); d.remove(); });
+    document.body.appendChild(d);
+    d.showModal();
+  }
+
+  async function sendReport(form) {
+    const data = Object.fromEntries(new FormData(form));
     try {
-      await api("/api/admin/login", {
-        method: "POST",
-        body: JSON.stringify({
-          username: d.username,
-          password: d.password,
-        }),
-      });
-      await initAdmin();
+      await report("customer", data.message, { contact: data.contact });
+      form.closest("dialog").remove();
+      toast("Thank you. We've received your report.", "success");
     } catch (err) {
-      state.adminLoginError = err.message || "Sign in failed.";
-      render();
-    }
-  }
-
-  async function adminLogout() {
-    try {
-      await api("/api/admin/logout", { method: "POST", body: "{}" });
-    } catch {}
-    state.adminAuthed = false;
-    state.adminSession = { configured: true, authenticated: false };
-    render();
-  }
-
-  async function loadAdminTab() {
-    state.adminLoading = true;
-    render();
-    try {
-      if (state.adminTab === "products")
-        state.adminProducts = await api("/api/admin/products");
-      else if (state.adminTab === "brands")
-        state.adminBrands = await api("/api/admin/brands");
-      else if (state.adminTab === "orders")
-        state.adminOrders = await api("/api/admin/orders");
-      else if (state.adminTab === "analytics")
-        state.adminAnalytics = await api("/api/admin/analytics");
-      else if (state.adminTab === "settings")
-        state.adminSettings = await api("/api/settings");
-    } catch (err) {
-      toast(err.message || "Could not load admin data.", "error");
-    }
-    state.adminLoading = false;
-    render();
-  }
-
-  async function saveProduct(form) {
-    const fd = new FormData(form);
-    let specs = {};
-    try {
-      specs = JSON.parse(fd.get("specs") || "{}");
-    } catch {
-      toast("Specs must be valid JSON.", "error");
-      return;
-    }
-    const payload = {
-      name: String(fd.get("name") || "").trim(),
-      brand: String(fd.get("brand") || "").trim(),
-      category: String(fd.get("category") || "").trim(),
-      price: Number(fd.get("price") || 0),
-      stock: Number(fd.get("stock") || 0),
-      description: String(fd.get("description") || "").trim(),
-      images: String(fd.get("images") || "")
-        .split("\n")
-        .map((s) => s.trim())
-        .filter(Boolean),
-      specs,
-      featured: fd.get("featured") === "true",
-    };
-    try {
-      if (state.adminEditing?.id) {
-        await api(
-          `/api/admin/products/${encodeURIComponent(state.adminEditing.id)}`,
-          { method: "PATCH", body: JSON.stringify(payload) }
-        );
-      } else {
-        await api("/api/admin/products", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-      }
-      state.adminEditing = null;
-      toast("Product saved.", "success");
-      await loadAdminTab();
-      state.products = await api("/api/products");
-      applyFilters();
-    } catch (err) {
-      toast(err.message || "Could not save product.", "error");
-    }
-  }
-
-  async function deleteAdminProduct(id) {
-    if (!confirm("Delete this product?")) return;
-    try {
-      await api(`/api/admin/products/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
-      toast("Product deleted.", "success");
-      await loadAdminTab();
-      state.products = await api("/api/products");
-      applyFilters();
-    } catch (err) {
-      toast(err.message || "Could not delete product.", "error");
-    }
-  }
-
-  async function saveBrand(form) {
-    const fd = new FormData(form);
-    const payload = {
-      name: String(fd.get("name") || "").trim(),
-      sortOrder: Number(fd.get("sortOrder") || 0),
-      active: fd.get("active") === "true",
-    };
-    try {
-      if (state.adminBrandEditing?.id) {
-        await api(`/api/admin/brands/${state.adminBrandEditing.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        });
-      } else {
-        await api("/api/admin/brands", {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-      }
-      state.adminBrandEditing = null;
-      toast("Brand saved.", "success");
-      await loadAdminTab();
-      state.brands = await api("/api/brands");
-    } catch (err) {
-      toast(err.message || "Could not save brand.", "error");
-    }
-  }
-
-  async function deleteAdminBrand(id) {
-    if (!confirm("Delete this brand?")) return;
-    try {
-      await api(`/api/admin/brands/${id}`, { method: "DELETE" });
-      toast("Brand deleted.", "success");
-      await loadAdminTab();
-      state.brands = await api("/api/brands");
-    } catch (err) {
-      toast(err.message || "Could not delete brand.", "error");
-    }
-  }
-
-  async function toggleOfflinePayment(ref, cur) {
-    const next = cur === "paid" ? "unpaid" : "paid";
-    try {
-      await api(`/api/admin/orders/${encodeURIComponent(ref)}/payment`, {
-        method: "PUT",
-        body: JSON.stringify({ paymentStatus: next }),
-      });
-      toast(`Marked ${next}.`, "success");
-      await loadAdminTab();
-    } catch (err) {
-      toast(err.message || "Could not update payment.", "error");
-    }
-  }
-
-  async function saveSettings(form) {
-    const fd = new FormData(form);
-    try {
-      const res = await api("/api/admin/settings", {
-        method: "PUT",
-        body: JSON.stringify({
-          accentColor: String(fd.get("accentColor") || ""),
-        }),
-      });
-      state.settings.accentColor = res.accentColor;
-      applyAccentColor(res.accentColor);
-      toast("Settings saved.", "success");
-      await loadAdminTab();
-    } catch (err) {
-      toast(err.message || "Could not save settings.", "error");
+      form.closest("dialog").remove();
+      toast(err.message || "Could not send your report.", "error");
     }
   }
 
