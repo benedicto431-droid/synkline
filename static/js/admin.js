@@ -6,7 +6,7 @@
   const TABS = [
     ["dashboard", "📊 Dashboard"], ["orders", "🧾 Orders"], ["products", "📦 Products"],
     ["categories", "🗂️ Categories"], ["brands", "🏷️ Brands"], ["customers", "👥 Customers"],
-    ["analytics", "📈 Visitors"], ["videos", "🎬 Videos"], ["website", "🎨 Website"],
+    ["analytics", "📈 Visitors"], ["videos", "🎬 Videos"], ["guides", "📚 Guides"], ["website", "🎨 Website"],
     ["problems", "⚠️ Problems"], ["settings", "⚙️ Settings"],
   ];
   const state = { tab: location.hash.slice(1) || "dashboard", days: 30, data: {}, q: "", badges: {} };
@@ -54,7 +54,18 @@
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
         <p class="error">${esc(error)}</p>
         <button class="btn primary">Sign in</button>
-      </form></div><p style="text-align:center"><a href="/">← Back to the store</a></p></div>`;
+      </form><p style="text-align:center;margin-top:12px"><button class="btn" data-act="forgot">Forgot password?</button></p></div><p style="text-align:center"><a href="/">← Back to the store</a></p></div>`;
+  }
+
+  function showForgot(message = "") {
+    root.innerHTML = `<div class="login"><div class="card"><h1>Reset password</h1><p class="muted">We email a link to the recovery address.</p>
+      <form data-form="forgot"><label>Recovery email<input type="email" name="email" required></label><p class="muted" style="margin-top:10px">${esc(message)}</p><button class="btn primary">Send reset link</button></form></div>
+      <p style="text-align:center"><a href="/admin">← Back to sign in</a></p></div>`;
+  }
+  const resetToken = location.hash.startsWith("#reset=") ? location.hash.slice(7) : "";
+  function showReset(error = "") {
+    root.innerHTML = `<div class="login"><div class="card"><h1>Choose a new password</h1>
+      <form data-form="reset"><label>New password (12+ characters)<input type="password" name="next" minlength="12" required autocomplete="new-password"></label><p class="error">${esc(error)}</p><button class="btn primary">Save password</button></form></div></div>`;
   }
 
   // ---------- shell ----------
@@ -153,6 +164,8 @@
           <label>Accent colour<input type="color" name="accentColor" value="${esc(s.accentColor)}"></label>${area("metaDescription", "Description shown on Google")}</div></div>
         <div class="card"><h2>Contacts and social media</h2><div class="form">${input("phone", "Phone")}${input("whatsapp", "WhatsApp number (e.g. 2547…)")}${input("email", "Email")}${input("location", "Location")}${input("tiktokUrl", "TikTok link")}${input("facebookUrl", "Facebook link")}${input("instagramUrl", "Instagram link")}${input("youtubeUrl", "YouTube link")}</div></div>
         <div class="card"><h2>Page text</h2><div class="form">${input("topbarText", "Top bar message", "full")}${input("announcement", "Announcement banner (leave empty to hide)", "full")}${input("aboutTitle", "About section title", "full")}${area("aboutText", "About section text")}${area("footerText", "Footer text")}</div></div>
+        <div class="card"><h2>Delivery, warranty and returns</h2><p class="muted">Shown at /terms. Use “## ” for headings and “- ” for bullets. Buyers and Google trust stores that state this clearly.</p><div class="form">${area("termsText", "Your policy")}</div></div>
+        <div class="card"><h2>Google AdSense</h2><p class="muted">Ads stay off until you add your publisher ID.</p><div class="form">${input("adsenseClient", "Publisher ID (ca-pub-…)")}${input("adsenseSlot", "Display ad unit slot ID")}</div></div>
         <div class="card"><h2>Home page slides</h2><p class="muted">Clear a slide's title and image to remove it.</p>${slides.map((h, i) => `<div class="form" data-row="heroSlides" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
           <label>Slide ${i + 1} title<input data-field="title" value="${esc(h.title)}"></label><label>Small heading<input data-field="eyebrow" value="${esc(h.eyebrow)}"></label>
           <label class="full">Text<input data-field="text" value="${esc(h.text)}"></label><label>Button label<input data-field="cta" value="${esc(h.cta)}"></label>
@@ -169,9 +182,15 @@
         <td>${p.count}</td><td>${when(p.last_seen)}</td><td><button class="btn" data-act="resolve" data-id="${p.id}" data-next="${p.resolved ? "" : "1"}">${p.resolved ? "Reopen" : "Resolve"}</button></td></tr>`), "No problems reported. 🎉"),
         `${search()}<button class="btn" data-act="clear-resolved">Clear resolved</button>`];
     },
+    async guides() {
+      state.data.guides = await api("/api/admin/guides");
+      return [table(["Guide", "Status", ""], state.data.guides.map((g) => `<tr><td><b>${esc(g.title)}</b><div class="muted">/guides/${esc(g.slug)}</div></td><td>${g.published ? "Published" : "Draft"}</td><td><button class="btn" data-act="edit-guide" data-id="${g.id}">Edit</button> <button class="btn danger" data-act="delete" data-url="/api/admin/guides/${g.id}" data-name="${esc(g.title)}">Delete</button></td></tr>`), "No guides yet. Helpful articles bring visitors from Google."),
+        `<button class="btn primary" data-act="edit-guide">+ Write guide</button>`];
+    },
     async settings() {
-      const log = await api("/api/admin/activity");
+      const [log, recovery] = await Promise.all([api("/api/admin/activity"), api("/api/admin/recovery")]);
       return [`<div class="grid"><form class="card" data-form="password"><h2>Change password</h2><label>Current password<input type="password" name="current" required autocomplete="current-password"></label><br><label>New password (12+ characters)<input type="password" name="next" minlength="12" required autocomplete="new-password"></label><br><button class="btn primary">Change password</button></form>
+        <form class="card" data-form="recovery"><h2>Password recovery email</h2>${recovery.mailReady ? "" : `<p class="warn">Sending email is not set up on the server yet. See the README.</p>`}<label>Email<input type="email" name="email" required value="${esc(recovery.email)}"></label><br><label>Current password<input type="password" name="current" required autocomplete="current-password"></label><br><button class="btn primary">Save email</button></form>
         <div class="card"><h2>Backup</h2><p class="muted">Download a copy of products, orders, settings and analytics. Photos and videos are not included. The file holds customer details, so keep it private.</p><br><a class="btn" href="/api/admin/backup">⬇ Download backup</a></div></div>
         <h2>Recent admin activity</h2>${table(["When", "Action"], log.map((a) => `<tr><td>${when(a.at)}</td><td>${esc(a.action)}</td></tr>`), "Nothing yet.")}`, ""];
     },
@@ -227,6 +246,14 @@
       <label>Display order<input type="number" name="sortOrder" value="${item.sortOrder}"></label><label><br><input type="checkbox" name="active" ${item.active ? "checked" : ""}> Show on the store</label></div>`, `term:${kind}`, id || "");
   }
 
+  function editGuide(id) {
+    const g = state.data.guides.find((x) => String(x.id) === id) || {};
+    modal(id ? "Edit guide" : "Write a guide", `<div class="form"><label class="full">Title<input name="title" value="${esc(g.title)}" required maxlength="120"></label>
+      <label class="full">Short summary (shown on Google)<input name="summary" value="${esc(g.summary)}" maxlength="200"></label>
+      <label class="full">Text. Use “## ” for headings and “- ” for bullets<textarea name="body" required style="min-height:260px">${esc(g.body)}</textarea></label>
+      <label class="full"><input type="checkbox" name="published" ${g.published ? "checked" : ""}> Publish</label></div>`, "guide", id || "");
+  }
+
   function viewOrder(reference) {
     const o = state.data.orders.find((x) => x.reference === reference);
     modal(`Order ${esc(o.reference)}`, `<p><b>${esc(o.name)}</b><br>${esc(o.phone)} · ${esc(o.email)}<br>${esc(o.deliveryAddress)}</p><br>
@@ -255,6 +282,8 @@
     "edit-product": (el) => editProduct(el.dataset.id),
     "edit-term": (el) => editTerm(el.dataset.kind, el.dataset.id),
     "view-order": (el) => viewOrder(el.dataset.id),
+    "edit-guide": (el) => editGuide(el.dataset.id),
+    forgot: () => showForgot(),
     "remove-image": (el) => { state.images.splice(Number(el.dataset.id), 1); thumbs(); },
     "new-video": () => modal("Upload video", `<div class="form"><label class="full">Title<input name="title" required></label><label class="full">Description<textarea name="description"></textarea></label>
       <label class="full">Also show on this product's page<select name="productId"><option value="">None</option>${state.data.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
@@ -314,6 +343,14 @@
     button.disabled = true;
     try {
       if (kind === "login") { await api("/api/admin/login", "POST", data); await start(); return; }
+      if (kind === "forgot") { const r = await api("/api/admin/forgot", "POST", data); showForgot(r.message); return; }
+      if (kind === "reset") { await api("/api/admin/reset", "POST", { ...data, token: resetToken }); history.replaceState({}, "", "/admin"); showLogin("Password saved. Sign in with it now."); return; }
+      if (kind === "recovery") { await api("/api/admin/recovery", "PUT", data); form.elements.current.value = ""; toast("Recovery email saved."); }
+      if (kind === "guide") {
+        const id = form.dataset.id;
+        await api(`/api/admin/guides${id ? "/" + id : ""}`, id ? "PATCH" : "POST", { ...data, published: Boolean(data.published) });
+        toast("Guide saved."); await show();
+      }
       if (kind === "password") { await api("/api/admin/password", "POST", data); form.reset(); toast("Password changed."); }
       if (kind === "site") {
         for (const list of ["heroSlides", "features"]) {
@@ -343,7 +380,7 @@
         toast("Video uploaded."); await show();
       }
     } catch (err) {
-      if (kind === "login") showLogin(err.message); else toast(err.message, true);
+      if (kind === "login") showLogin(err.message); else if (kind === "forgot") showForgot(err.message); else if (kind === "reset") showReset(err.message); else toast(err.message, true);
     } finally { button.disabled = false; }
   });
 
@@ -356,5 +393,6 @@
     } catch {}
     await show();
   }
-  start().catch(() => showLogin("Could not reach the server."));
+  if (resetToken) showReset();
+  else start().catch(() => showLogin("Could not reach the server."));
 })();
