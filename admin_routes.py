@@ -1,0 +1,539 @@
+"""Admin features: website content, categories, videos, sales, analytics,
+customer problems, activity log, password and backups."""
+from __future__ import annotations
+
+import io
+import json
+import re
+import sqlite3
+import time
+import uuid
+from collections import Counter, defaultdict, deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlparse
+
+from flask import Blueprint, current_app, jsonify, request, send_file, session
+from werkzeug.security import check_password_hash, generate_password_hash
+
+EAT = timezone(timedelta(hours=3))  # Kenya time, used to group sales and visits by day
+MAX_VIDEO_BYTES = 200 * 1024 * 1024
+ORDER_STATUSES = ("received", "processing", "shipped", "delivered", "cancelled")
+DEFAULT_CATEGORIES = ["Everyday", "Creator", "2-in-1", "Performance"]
+
+DEFAULT_SITE: dict[str, Any] = {
+    "storeName": "LaptopPlace Kenya",
+    "tagline": "Shop Smart. Work Better.",
+    "metaDescription": "Explore carefully selected laptops, compare real specifications, and order as a guest.",
+    "logoUrl": "",
+    "phone": "+254 799 095 244",
+    "whatsapp": "254799095244",
+    "email": "info@laptopplacekenya.co.ke",
+    "location": "Nairobi, Kenya",
+    "topbarText": "🚚 Free Countrywide Delivery on Any Laptop You Purchase",
+    "announcement": "",
+    "footerText": "Your trusted source for genuine laptops and accessories in Kenya.",
+    "aboutTitle": "",
+    "aboutText": "",
+    "tiktokUrl": "https://www.tiktok.com/@laptoplace",
+    "facebookUrl": "",
+    "instagramUrl": "",
+    "youtubeUrl": "",
+    "heroSlides": [
+        {"image": "/static/images/laptop 1.jpg", "eyebrow": "New Arrivals", "title": "Shop Smart. Work Better.",
+         "text": "Carefully selected laptops with real specs and honest pricing.", "cta": "Browse Laptops"},
+        {"image": "/static/images/laptop 2.jpg", "eyebrow": "Creator Series", "title": "Built for Creators.",
+         "text": "Color-rich displays and dedicated graphics for editing and design.", "cta": "Explore Creator"},
+        {"image": "/static/images/laptop 3.jpg", "eyebrow": "2-in-1 Flex", "title": "Work Anywhere.",
+         "text": "Touchscreen laptops that move between work, reading, and sketching.", "cta": "See 2-in-1"},
+        {"image": "/static/images/laptop 4.jpg", "eyebrow": "Free Delivery", "title": "Countrywide Delivery.",
+         "text": "Order as a guest — no account needed.", "cta": "Shop Now"},
+    ],
+    "features": [
+        {"icon": "🚚", "title": "Free Countrywide Delivery", "text": "On every laptop you purchase."},
+        {"icon": "🛡️", "title": "Genuine Products", "text": "Real specs, real stock, real warranty."},
+        {"icon": "💬", "title": "Expert Support", "text": "Chat with us before you buy."},
+        {"icon": "💳", "title": "Flexible Payment", "text": "M-Pesa or pay on delivery."},
+    ],
+}
+URL_FIELDS = {"logoUrl", "tiktokUrl", "facebookUrl", "instagramUrl", "youtubeUrl"}
+LONG_FIELDS = {"aboutText": 3000, "metaDescription": 300, "footerText": 400}
+
+_REPORTS: dict[str, deque] = defaultdict(deque)
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def safe_url(value: str) -> bool:
+    return value == "" or value.startswith(("https://", "/static/", "/uploads/", "/images/"))
+
+
+def get_site(db: sqlite3.Connection) -> dict[str, Any]:
+    row = db.execute("SELECT value FROM store_settings WHERE key = 'site'").fetchone()
+    saved = json.loads(row["value"]) if row else {}
+    return {**DEFAULT_SITE, **saved}
+
+
+def init_admin_tables(db: sqlite3.Connection) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        sort_order INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS videos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+        url TEXT NOT NULL, product_id TEXT, published INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS problems (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, message TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '', page TEXT NOT NULL DEFAULT '', contact TEXT NOT NULL DEFAULT '',
+        device TEXT NOT NULL DEFAULT '', count INTEGER NOT NULL DEFAULT 1,
+        resolved INTEGER NOT NULL DEFAULT 0, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS activity_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, created_at TEXT NOT NULL)""")
+    columns = {r["name"] for r in db.execute("PRAGMA table_info(page_visits)").fetchall()}
+    for column in ("device", "referrer"):
+        if column not in columns:
+            db.execute(f"ALTER TABLE page_visits ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
+    if db.execute("SELECT COUNT(*) AS c FROM categories").fetchone()["c"] == 0:
+        used = [r["category"] for r in db.execute("SELECT DISTINCT category FROM products").fetchall()]
+        names: list[str] = []
+        for name in DEFAULT_CATEGORIES + used:
+            if name and name.lower() not in [n.lower() for n in names]:
+                names.append(name)
+        for index, name in enumerate(names):
+            db.execute("INSERT INTO categories (name, sort_order) VALUES (?, ?)", (name, index))
+
+
+def device_name(user_agent: str) -> str:
+    ua = user_agent.lower()
+    if "ipad" in ua or "tablet" in ua:
+        return "Tablet"
+    if "mobi" in ua or "android" in ua or "iphone" in ua:
+        return "Phone"
+    return "Computer"
+
+
+def record_problem(get_db: Callable, kind: str, message: str, page: str = "",
+                   detail: str = "", contact: str = "") -> None:
+    """Store a problem. Identical open problems are counted instead of repeated."""
+    try:
+        message, page = message.strip()[:500], page.strip()[:200]
+        device = device_name(request.headers.get("User-Agent", "")) if request else ""
+        with get_db() as db:
+            row = None
+            if not contact:
+                row = db.execute(
+                    "SELECT id FROM problems WHERE kind=? AND message=? AND page=? AND resolved=0",
+                    (kind, message, page)).fetchone()
+            if row:
+                db.execute("UPDATE problems SET count=count+1, last_seen=? WHERE id=?", (now_iso(), row["id"]))
+            else:
+                db.execute(
+                    "INSERT INTO problems (kind,message,detail,page,contact,device,first_seen,last_seen) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (kind, message, detail[:2000], page, contact[:120], device, now_iso(), now_iso()))
+            db.execute("DELETE FROM problems WHERE id NOT IN "
+                       "(SELECT id FROM problems ORDER BY last_seen DESC LIMIT 1000)")
+    except sqlite3.Error:
+        current_app.logger.exception("Could not record problem")
+
+
+def log_activity(get_db: Callable, action: str) -> None:
+    with get_db() as db:
+        db.execute("INSERT INTO activity_log (action, created_at) VALUES (?, ?)", (action[:200], now_iso()))
+
+
+def _day(iso: str) -> str:
+    return datetime.fromisoformat(iso).astimezone(EAT).strftime("%Y-%m-%d")
+
+
+def _range_days() -> int:
+    try:
+        return max(1, min(365, int(request.args.get("days", 30))))
+    except ValueError:
+        return 30
+
+
+def _video(row: sqlite3.Row) -> dict[str, Any]:
+    return {"id": row["id"], "title": row["title"], "description": row["description"], "url": row["url"],
+            "productId": row["product_id"], "published": bool(row["published"]), "createdAt": row["created_at"]}
+
+
+def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir: Path,
+                           data_dir: Path, password_ok: Callable, password_fingerprint: Callable) -> Blueprint:
+    bp = Blueprint("admin_features", __name__)
+
+    # ---------- public ----------
+    @bp.get("/api/categories")
+    def public_categories() -> Any:
+        with get_db() as db:
+            rows = db.execute("SELECT name FROM categories WHERE active=1 ORDER BY sort_order, name").fetchall()
+        return jsonify([r["name"] for r in rows])
+
+    @bp.get("/api/videos")
+    def public_videos() -> Any:
+        with get_db() as db:
+            rows = db.execute("SELECT * FROM videos WHERE published=1 ORDER BY id DESC").fetchall()
+        return jsonify([_video(r) for r in rows])
+
+    @bp.post("/api/report")
+    def report_problem() -> Any:
+        """Called by the storefront for browser errors and customer reports."""
+        bucket = _REPORTS[request.remote_addr or "unknown"]
+        now = time.time()
+        while bucket and now - bucket[0] > 60:
+            bucket.popleft()
+        if len(bucket) >= 10:
+            return jsonify({"error": "Too many reports. Please try again shortly."}), 429
+        bucket.append(now)
+        payload = request.get_json(silent=True) or {}
+        kind = str(payload.get("kind", "browser"))
+        if kind not in {"browser", "customer", "search"}:
+            kind = "browser"
+        message = str(payload.get("message", "")).strip()
+        if not message:
+            return jsonify({"error": "Describe the problem."}), 400
+        record_problem(get_db, kind, message, str(payload.get("page", "")),
+                       str(payload.get("detail", "")), str(payload.get("contact", "")).strip())
+        return jsonify({"ok": True}), 201
+
+    # ---------- website content ----------
+    @bp.get("/api/admin/site")
+    @require_admin
+    def read_site() -> Any:
+        with get_db() as db:
+            accent = db.execute("SELECT value FROM store_settings WHERE key='accentColor'").fetchone()
+            return jsonify({**get_site(db), "accentColor": accent["value"] if accent else "#2469c9"})
+
+    @bp.put("/api/admin/site")
+    @require_admin
+    def save_site() -> Any:
+        payload = request.get_json(silent=True) or {}
+        with get_db() as db:
+            site = get_site(db)
+        for key, default in DEFAULT_SITE.items():
+            if key not in payload:
+                continue
+            value = payload[key]
+            if isinstance(default, str):
+                value = str(value).strip()[:LONG_FIELDS.get(key, 200)]
+                if key in URL_FIELDS and not safe_url(value):
+                    return jsonify({"error": f"{key}: use a link starting with https://"}), 400
+            else:
+                fields = default[0].keys()
+                if not isinstance(value, list) or len(value) > 8 or not all(isinstance(i, dict) for i in value):
+                    return jsonify({"error": f"{key}: add up to 8 items."}), 400
+                value = [{f: str(item.get(f, "")).strip()[:300] for f in fields} for item in value]
+                if any(not safe_url(item.get("image", "")) for item in value):
+                    return jsonify({"error": "Slide images must be uploaded or use https://"}), 400
+            site[key] = value
+        if not site["storeName"]:
+            return jsonify({"error": "The store name is required."}), 400
+        site["whatsapp"] = re.sub(r"\D", "", site["whatsapp"])
+        accent = str(payload.get("accentColor", "")).strip()
+        if accent and not re.fullmatch(r"#[0-9A-Fa-f]{6}", accent):
+            return jsonify({"error": "Choose a valid colour."}), 400
+        with get_db() as db:
+            for key, value in (("site", json.dumps(site, ensure_ascii=False)), ("accentColor", accent.lower())):
+                if value:
+                    db.execute("INSERT INTO store_settings (key,value) VALUES (?,?) "
+                               "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+        log_activity(get_db, "Updated website content")
+        return jsonify({**site, "accentColor": accent.lower()})
+
+    # ---------- categories ----------
+    @bp.get("/api/admin/categories")
+    @require_admin
+    def list_categories() -> Any:
+        with get_db() as db:
+            rows = db.execute(
+                "SELECT c.*, (SELECT COUNT(*) FROM products p WHERE LOWER(p.category)=LOWER(c.name)) AS products "
+                "FROM categories c ORDER BY sort_order, name").fetchall()
+        return jsonify([{"id": r["id"], "name": r["name"], "sortOrder": r["sort_order"],
+                         "active": bool(r["active"]), "products": r["products"]} for r in rows])
+
+    @bp.post("/api/admin/categories")
+    @bp.patch("/api/admin/categories/<int:category_id>")
+    @require_admin
+    def save_category(category_id: int | None = None) -> Any:
+        payload = request.get_json(silent=True) or {}
+        name = str(payload.get("name", "")).strip()
+        if not name or len(name) > 50:
+            return jsonify({"error": "Category name is required (max 50 characters)."}), 400
+        try:
+            order = int(payload.get("sortOrder") or 0)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Sort order must be a number."}), 400
+        active = int(bool(payload.get("active", True)))
+        try:
+            with get_db() as db:
+                if category_id is None:
+                    db.execute("INSERT INTO categories (name,sort_order,active) VALUES (?,?,?)", (name, order, active))
+                else:
+                    old = db.execute("SELECT name FROM categories WHERE id=?", (category_id,)).fetchone()
+                    if not old:
+                        return jsonify({"error": "Category not found."}), 404
+                    db.execute("UPDATE categories SET name=?, sort_order=?, active=? WHERE id=?",
+                               (name, order, active, category_id))
+                    db.execute("UPDATE products SET category=? WHERE LOWER(category)=LOWER(?)", (name, old["name"]))
+        except sqlite3.IntegrityError:
+            return jsonify({"error": "That category already exists."}), 409
+        log_activity(get_db, f"Saved category “{name}”")
+        return jsonify({"ok": True})
+
+    @bp.delete("/api/admin/categories/<int:category_id>")
+    @require_admin
+    def delete_category(category_id: int) -> Any:
+        with get_db() as db:
+            row = db.execute("SELECT name FROM categories WHERE id=?", (category_id,)).fetchone()
+            if not row:
+                return jsonify({"error": "Category not found."}), 404
+            used = db.execute("SELECT COUNT(*) AS c FROM products WHERE LOWER(category)=LOWER(?)",
+                              (row["name"],)).fetchone()["c"]
+            if used:
+                return jsonify({"error": f"Cannot delete: {used} product(s) are in this category."}), 409
+            db.execute("DELETE FROM categories WHERE id=?", (category_id,))
+        log_activity(get_db, f"Deleted category “{row['name']}”")
+        return "", 204
+
+    # ---------- videos ----------
+    @bp.get("/api/admin/videos")
+    @require_admin
+    def admin_videos() -> Any:
+        with get_db() as db:
+            rows = db.execute("SELECT * FROM videos ORDER BY id DESC").fetchall()
+        return jsonify([_video(r) for r in rows])
+
+    @bp.post("/api/admin/videos")
+    @require_admin
+    def upload_video() -> Any:
+        request.max_content_length = MAX_VIDEO_BYTES  # larger limit for this route only
+        video = request.files.get("video")
+        title = request.form.get("title", "").strip()[:120]
+        if not title or not video or not video.filename:
+            return jsonify({"error": "Add a title and choose a video file."}), 400
+        extension = Path(video.filename).suffix.lower()
+        head = video.stream.read(12)
+        video.stream.seek(0)
+        valid = ((extension == ".mp4" and head[4:8] == b"ftyp")
+                 or (extension == ".webm" and head[:4] == b"\x1a\x45\xdf\xa3"))
+        if not valid:
+            return jsonify({"error": "Upload an MP4 or WebM video."}), 400
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        saved = f"{uuid.uuid4().hex}{extension}"
+        video.save(upload_dir / saved)
+        with get_db() as db:
+            db.execute("INSERT INTO videos (title,description,url,product_id,published,created_at) "
+                       "VALUES (?,?,?,?,1,?)",
+                       (title, request.form.get("description", "").strip()[:600], f"/uploads/{saved}",
+                        request.form.get("productId") or None, now_iso()))
+        log_activity(get_db, f"Uploaded video “{title}”")
+        return jsonify({"ok": True}), 201
+
+    @bp.patch("/api/admin/videos/<int:video_id>")
+    @require_admin
+    def update_video(video_id: int) -> Any:
+        payload = request.get_json(silent=True) or {}
+        with get_db() as db:
+            row = db.execute("SELECT * FROM videos WHERE id=?", (video_id,)).fetchone()
+            if not row:
+                return jsonify({"error": "Video not found."}), 404
+            db.execute("UPDATE videos SET title=?, description=?, product_id=?, published=? WHERE id=?",
+                       (str(payload.get("title", row["title"])).strip()[:120] or row["title"],
+                        str(payload.get("description", row["description"])).strip()[:600],
+                        payload.get("productId", row["product_id"]) or None,
+                        int(bool(payload.get("published", row["published"]))), video_id))
+        log_activity(get_db, f"Updated video #{video_id}")
+        return jsonify({"ok": True})
+
+    @bp.delete("/api/admin/videos/<int:video_id>")
+    @require_admin
+    def delete_video(video_id: int) -> Any:
+        with get_db() as db:
+            row = db.execute("SELECT * FROM videos WHERE id=?", (video_id,)).fetchone()
+            if not row:
+                return jsonify({"error": "Video not found."}), 404
+            db.execute("DELETE FROM videos WHERE id=?", (video_id,))
+        (upload_dir / Path(row["url"]).name).unlink(missing_ok=True)
+        log_activity(get_db, f"Deleted video “{row['title']}”")
+        return "", 204
+
+    # ---------- orders, sales, customers ----------
+    @bp.put("/api/admin/orders/<reference>/status")
+    @require_admin
+    def update_order_status(reference: str) -> Any:
+        status = str((request.get_json(silent=True) or {}).get("status", "")).lower()
+        if status not in ORDER_STATUSES:
+            return jsonify({"error": "Unknown order status."}), 400
+        with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            order = db.execute("SELECT status, items_json FROM orders WHERE reference=?", (reference,)).fetchone()
+            if not order:
+                return jsonify({"error": "Order not found."}), 404
+            was, will = order["status"] == "cancelled", status == "cancelled"
+            if was != will:  # return stock on cancel, take it again if un-cancelled
+                for item in json.loads(order["items_json"]):
+                    change = item["quantity"] if will else -item["quantity"]
+                    db.execute("UPDATE products SET stock=MAX(0, stock+?) WHERE id=?", (change, item["productId"]))
+            db.execute("UPDATE orders SET status=? WHERE reference=?", (status, reference))
+        log_activity(get_db, f"Order {reference} marked {status}")
+        return jsonify({"ok": True})
+
+    @bp.get("/api/admin/overview")
+    @require_admin
+    def overview() -> Any:
+        days = _range_days()
+        today = datetime.now(EAT).date()
+        labels = [(today - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+        since = labels[0]
+        with get_db() as db:
+            orders = db.execute("SELECT * FROM orders").fetchall()
+            products = db.execute("SELECT id,name,brand,stock,price FROM products").fetchall()
+            visits = db.execute("SELECT * FROM page_visits ORDER BY id DESC").fetchall()
+            open_problems = db.execute("SELECT COUNT(*) AS c FROM problems WHERE resolved=0").fetchone()["c"]
+        names = {p["id"]: p["name"] for p in products}
+        in_range = [o for o in orders if _day(o["created_at"]) >= since]
+        paid = [o for o in in_range if o["payment_status"] == "paid" and o["status"] != "cancelled"]
+        revenue_by_day: Counter = Counter()
+        units: Counter = Counter()
+        amounts: Counter = Counter()
+        methods: Counter = Counter()
+        for order in paid:
+            revenue_by_day[_day(order["created_at"])] += order["total"]
+            methods["M-Pesa" if order["payment_method"] == "mpesa" else "Offline"] += order["total"]
+            for item in json.loads(order["items_json"]):
+                name = item.get("name") or names.get(item["productId"], "Removed product")
+                units[name] += item["quantity"]
+                amounts[name] += item["quantity"] * item.get("unitPrice", 0)
+
+        visits = [v for v in visits if _day(v["visited_at"]) >= since]
+        by_day: dict[str, set] = defaultdict(set)
+        views_by_day: Counter = Counter()
+        pages: Counter = Counter()
+        devices: dict[str, str] = {}
+        referrers: Counter = Counter()
+        for v in visits:
+            day = _day(v["visited_at"])
+            by_day[day].add(v["visitor_hash"])
+            views_by_day[day] += 1
+            pages[v["path"]] += 1
+            devices[v["visitor_hash"]] = v["device"] or "Unknown"
+            host = urlparse(v["referrer"]).netloc if v["referrer"] else ""
+            if host and host != request.host:
+                referrers[host] += 1
+        viewed = [{"name": names[path.rsplit("/", 1)[-1]], "views": count}
+                  for path, count in pages.most_common()
+                  if path.startswith("/product/") and path.rsplit("/", 1)[-1] in names][:8]
+        return jsonify({
+            "labels": labels,
+            "sales": {
+                "revenue": sum(o["total"] for o in paid),
+                "orders": len(in_range),
+                "paidOrders": len(paid),
+                "awaiting": sum(o["total"] for o in in_range
+                                if o["payment_status"] != "paid" and o["status"] != "cancelled"),
+                "averageOrder": sum(o["total"] for o in paid) / len(paid) if paid else 0,
+                "byDay": [revenue_by_day[d] for d in labels],
+                "topProducts": [{"name": n, "units": u, "revenue": amounts[n]} for n, u in units.most_common(8)],
+                "byMethod": [{"name": n, "value": v} for n, v in methods.most_common()],
+            },
+            "traffic": {
+                "views": len(visits),
+                "visitors": len({v["visitor_hash"] for v in visits}),
+                "viewsByDay": [views_by_day[d] for d in labels],
+                "visitorsByDay": [len(by_day[d]) for d in labels],
+                "topPages": [{"name": p, "value": c} for p, c in pages.most_common(10)],
+                "topProducts": viewed,
+                "devices": [{"name": n, "value": c} for n, c in Counter(devices.values()).most_common()],
+                "referrers": [{"name": n, "value": c} for n, c in referrers.most_common(8)],
+                "recent": [{"visitor": v["visitor_hash"][:8], "path": v["path"], "device": v["device"],
+                            "at": v["visited_at"]} for v in visits[:30]],
+            },
+            "lowStock": [{"id": p["id"], "name": p["name"], "stock": p["stock"]}
+                         for p in sorted(products, key=lambda p: p["stock"]) if p["stock"] <= 3],
+            "productCount": len(products),
+            "openProblems": open_problems,
+            "newOrders": sum(1 for o in orders if o["status"] == "received"),
+        })
+
+    @bp.get("/api/admin/customers")
+    @require_admin
+    def customers() -> Any:
+        with get_db() as db:
+            rows = db.execute("SELECT * FROM orders ORDER BY created_at DESC").fetchall()
+        people: dict[str, dict[str, Any]] = {}
+        for o in rows:
+            person = people.setdefault(o["email"], {
+                "name": o["name"], "email": o["email"], "phone": o["phone"],
+                "address": o["delivery_address"], "orders": 0, "spent": 0, "lastOrder": o["created_at"]})
+            person["orders"] += 1
+            if o["payment_status"] == "paid" and o["status"] != "cancelled":
+                person["spent"] += o["total"]
+        return jsonify(list(people.values()))
+
+    # ---------- problems ----------
+    @bp.get("/api/admin/problems")
+    @require_admin
+    def problems() -> Any:
+        with get_db() as db:
+            rows = db.execute("SELECT * FROM problems ORDER BY resolved, last_seen DESC LIMIT 300").fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @bp.patch("/api/admin/problems/<int:problem_id>")
+    @require_admin
+    def resolve_problem(problem_id: int) -> Any:
+        resolved = int(bool((request.get_json(silent=True) or {}).get("resolved", True)))
+        with get_db() as db:
+            db.execute("UPDATE problems SET resolved=? WHERE id=?", (resolved, problem_id))
+        return jsonify({"ok": True})
+
+    @bp.delete("/api/admin/problems")
+    @require_admin
+    def clear_resolved() -> Any:
+        with get_db() as db:
+            db.execute("DELETE FROM problems WHERE resolved=1")
+        return "", 204
+
+    # ---------- account and data ----------
+    @bp.post("/api/admin/password")
+    @require_admin
+    def change_password() -> Any:
+        payload = request.get_json(silent=True) or {}
+        if not password_ok(str(payload.get("current", ""))):
+            return jsonify({"error": "Your current password is incorrect."}), 400
+        new = str(payload.get("next", ""))
+        if len(new) < 12:
+            return jsonify({"error": "Use at least 12 characters."}), 400
+        with get_db() as db:
+            db.execute("INSERT INTO store_settings (key,value) VALUES ('adminPasswordHash',?) "
+                       "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (generate_password_hash(new),))
+        session["synkline_pw"] = password_fingerprint()  # keep this session, end all others
+        log_activity(get_db, "Changed the admin password")
+        return jsonify({"ok": True})
+
+    @bp.get("/api/admin/activity")
+    @require_admin
+    def activity() -> Any:
+        with get_db() as db:
+            rows = db.execute("SELECT * FROM activity_log ORDER BY id DESC LIMIT 100").fetchall()
+        return jsonify([{"action": r["action"], "at": r["created_at"]} for r in rows])
+
+    @bp.get("/api/admin/backup")
+    @require_admin
+    def backup() -> Any:
+        data_dir.mkdir(parents=True, exist_ok=True)
+        temp = data_dir / f"backup-{uuid.uuid4().hex}.sqlite3"
+        try:
+            with get_db() as source:
+                target = sqlite3.connect(temp)
+                source.backup(target)
+                target.close()
+            payload = temp.read_bytes()
+        finally:
+            temp.unlink(missing_ok=True)
+        log_activity(get_db, "Downloaded a database backup")
+        return send_file(io.BytesIO(payload), as_attachment=True, mimetype="application/octet-stream",
+                         download_name=f"store-backup-{datetime.now(EAT):%Y-%m-%d}.sqlite3")
+
+    return bp
