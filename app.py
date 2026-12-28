@@ -24,6 +24,8 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
 
+from guides_seed import SEED_GUIDES
+from seo import create_seo_blueprint
 from admin_routes import (
     create_admin_blueprint, device_name, get_site, init_admin_tables, log_activity, record_problem,
 )
@@ -263,7 +265,7 @@ def initialize_database() -> None:
             """
         )
         db.execute(
-            "INSERT OR IGNORE INTO store_settings (key, value) VALUES ('accentColor', '#2469c9')"
+            "INSERT OR IGNORE INTO store_settings (key, value) VALUES ('accentColor', '#0b7a55')"
         )
         existing = db.execute("SELECT COUNT(*) AS count FROM products").fetchone()["count"]
         if existing == 0:
@@ -278,6 +280,14 @@ def initialize_database() -> None:
                     (name, slug, idx),
                 )
         init_admin_tables(db)
+        if db.execute("SELECT 1 FROM store_settings WHERE key = 'design2'").fetchone() is None:
+            # First run of the new design: swap the old default blue for the new green, and add guides.
+            db.execute("UPDATE store_settings SET value = '#0b7a55' WHERE key = 'accentColor' AND value = '#2469c9'")
+            stamp = datetime.now(timezone.utc).isoformat()
+            for slug, title, summary, body in SEED_GUIDES:
+                db.execute("INSERT OR IGNORE INTO guides (slug,title,summary,body,published,updated_at) "
+                           "VALUES (?,?,?,?,1,?)", (slug, title, summary, body, stamp))
+            db.execute("INSERT INTO store_settings (key, value) VALUES ('design2', '1')")
         if os.environ.get("RESET_ADMIN_PASSWORD") == "1":
             db.execute("DELETE FROM store_settings WHERE key = 'adminPasswordHash'")
 
@@ -380,22 +390,6 @@ def _login_bucket_key() -> str:
 def _trim_login_attempts(bucket: deque[float], now: float) -> None:
     while bucket and now - bucket[0] > 600:
         bucket.popleft()
-
-
-@app.get("/")
-@app.get("/product/<product_id>")
-@app.get("/checkout")
-@app.get("/compare")
-def storefront_page(product_id: str | None = None) -> Any:
-    with get_db() as db:
-        site = get_site(db)
-    return render_template(
-        "storefront.html",
-        product_id=product_id,
-        site=site,
-        base_url=os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/") or request.url_root.rstrip("/"),
-        google_verification=os.environ.get("GOOGLE_SITE_VERIFICATION", ""),
-    )
 
 
 @app.get("/admin")
@@ -504,7 +498,7 @@ def get_store_settings() -> Any:
     return jsonify(
         {
             "site": site,
-            "accentColor": row["value"] if row else "#2469c9",
+            "accentColor": row["value"] if row else "#0b7a55",
             "mpesaEnabled": bool(
                 os.environ.get("TUMA_EMAIL", "").strip()
                 and os.environ.get("TUMA_API_KEY", "").strip()
@@ -1720,6 +1714,9 @@ def uploaded_image(filename: str) -> Any:
 
 app.register_blueprint(create_admin_blueprint(
     get_db, require_admin, UPLOAD_DIR, DATA_DIR, password_ok, password_fingerprint))
+
+
+app.register_blueprint(create_seo_blueprint(get_db, _product_from_row))
 
 
 @app.after_request
