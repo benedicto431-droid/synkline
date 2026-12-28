@@ -2,9 +2,13 @@
 customer problems, activity log, password and backups."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import io
 import json
+import os
 import re
+import secrets
 import sqlite3
 import time
 import uuid
@@ -15,7 +19,9 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from flask import Blueprint, current_app, jsonify, request, send_file, session
-from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.security import generate_password_hash
+
+from mailer import mail_configured, send_mail
 
 EAT = timezone(timedelta(hours=3))  # Kenya time, used to group sales and visits by day
 MAX_VIDEO_BYTES = 200 * 1024 * 1024
@@ -40,6 +46,9 @@ DEFAULT_SITE: dict[str, Any] = {
     "facebookUrl": "",
     "instagramUrl": "",
     "youtubeUrl": "",
+    "termsText": "",
+    "adsenseClient": "",
+    "adsenseSlot": "",
     "heroSlides": [
         {"image": "/static/images/laptop 1.jpg", "eyebrow": "New Arrivals", "title": "Shop Smart. Work Better.",
          "text": "Carefully selected laptops with real specs and honest pricing.", "cta": "Browse Laptops"},
@@ -58,7 +67,7 @@ DEFAULT_SITE: dict[str, Any] = {
     ],
 }
 URL_FIELDS = {"logoUrl", "tiktokUrl", "facebookUrl", "instagramUrl", "youtubeUrl"}
-LONG_FIELDS = {"aboutText": 3000, "metaDescription": 300, "footerText": 400}
+LONG_FIELDS = {"aboutText": 3000, "termsText": 5000, "metaDescription": 300, "footerText": 400}
 
 _REPORTS: dict[str, deque] = defaultdict(deque)
 
@@ -91,6 +100,10 @@ def init_admin_tables(db: sqlite3.Connection) -> None:
         resolved INTEGER NOT NULL DEFAULT 0, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL)""")
     db.execute("""CREATE TABLE IF NOT EXISTS activity_log (
         id INTEGER PRIMARY KEY AUTOINCREMENT, action TEXT NOT NULL, created_at TEXT NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS guides (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+        summary TEXT NOT NULL DEFAULT '', body TEXT NOT NULL, published INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL)""")
     columns = {r["name"] for r in db.execute("PRAGMA table_info(page_visits)").fetchall()}
     for column in ("device", "referrer"):
         if column not in columns:
@@ -228,6 +241,10 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
                 if any(not safe_url(item.get("image", "")) for item in value):
                     return jsonify({"error": "Slide images must be uploaded or use https://"}), 400
             site[key] = value
+        if site["adsenseClient"] and not re.fullmatch(r"ca-pub-\d{10,20}", site["adsenseClient"]):
+            return jsonify({"error": "The AdSense publisher ID looks like ca-pub-1234567890123456."}), 400
+        if site["adsenseSlot"] and not site["adsenseSlot"].isdigit():
+            return jsonify({"error": "The ad slot ID is a number."}), 400
         if not site["storeName"]:
             return jsonify({"error": "The store name is required."}), 400
         site["whatsapp"] = re.sub(r"\D", "", site["whatsapp"])
@@ -494,6 +511,127 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
         with get_db() as db:
             db.execute("DELETE FROM problems WHERE resolved=1")
         return "", 204
+
+    # ---------- buying guides ----------
+    @bp.get("/api/admin/guides")
+    @require_admin
+    def list_guides() -> Any:
+        with get_db() as db:
+            rows = db.execute("SELECT * FROM guides ORDER BY id DESC").fetchall()
+        return jsonify([dict(r) for r in rows])
+
+    @bp.post("/api/admin/guides")
+    @bp.patch("/api/admin/guides/<int:guide_id>")
+    @require_admin
+    def save_guide(guide_id: int | None = None) -> Any:
+        payload = request.get_json(silent=True) or {}
+        title = str(payload.get("title", "")).strip()[:120]
+        body = str(payload.get("body", "")).strip()[:20000]
+        slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+        if not slug or not body:
+            return jsonify({"error": "A guide needs a title and some text."}), 400
+        values = [title, str(payload.get("summary", "")).strip()[:200], body,
+                  int(bool(payload.get("published"))), now_iso()]
+        try:
+            with get_db() as db:
+                if guide_id is None:
+                    db.execute("INSERT INTO guides (title,summary,body,published,updated_at,slug) "
+                               "VALUES (?,?,?,?,?,?)", (*values, slug))
+                else:  # the address stays the same so Google keeps the page
+                    db.execute("UPDATE guides SET title=?,summary=?,body=?,published=?,updated_at=? WHERE id=?",
+                               (*values, guide_id))
+        except sqlite3.IntegrityError:
+            return jsonify({"error": "A guide with that title already exists."}), 409
+        log_activity(get_db, f"Saved guide “{title}”")
+        return jsonify({"ok": True})
+
+    @bp.delete("/api/admin/guides/<int:guide_id>")
+    @require_admin
+    def delete_guide(guide_id: int) -> Any:
+        with get_db() as db:
+            db.execute("DELETE FROM guides WHERE id=?", (guide_id,))
+        log_activity(get_db, f"Deleted guide #{guide_id}")
+        return "", 204
+
+    # ---------- password reset by email ----------
+    def setting(key: str) -> str:
+        with get_db() as db:
+            row = db.execute("SELECT value FROM store_settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else ""
+
+    def put_setting(db: sqlite3.Connection, key: str, value: str) -> None:
+        db.execute("INSERT INTO store_settings (key,value) VALUES (?,?) "
+                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+    def recovery_email() -> str:
+        return (setting("adminEmail") or os.environ.get("ADMIN_EMAIL", "")).strip().lower()
+
+    @bp.get("/api/admin/recovery")
+    @require_admin
+    def read_recovery() -> Any:
+        return jsonify({"email": recovery_email(), "mailReady": mail_configured()})
+
+    @bp.put("/api/admin/recovery")
+    @require_admin
+    def save_recovery() -> Any:
+        payload = request.get_json(silent=True) or {}
+        email = str(payload.get("email", "")).strip().lower()
+        if not password_ok(str(payload.get("current", ""))):
+            return jsonify({"error": "Your current password is incorrect."}), 400
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            return jsonify({"error": "Enter a valid email address."}), 400
+        with get_db() as db:
+            put_setting(db, "adminEmail", email)
+        log_activity(get_db, "Changed the recovery email")
+        return jsonify({"ok": True})
+
+    @bp.post("/api/admin/forgot")
+    def forgot_password() -> Any:
+        bucket = _REPORTS["forgot:" + (request.remote_addr or "unknown")]
+        now = time.time()
+        while bucket and now - bucket[0] > 900:
+            bucket.popleft()
+        if len(bucket) >= 3:
+            return jsonify({"error": "Too many requests. Wait 15 minutes."}), 429
+        bucket.append(now)
+        # Never build the link from the request's Host header: an attacker can fake it.
+        base = (os.environ.get("PUBLIC_BASE_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+        if not mail_configured() or not base:
+            return jsonify({"error": "Email reset is not set up yet. See the README, or use RESET_ADMIN_PASSWORD."}), 503
+        email = str((request.get_json(silent=True) or {}).get("email", "")).strip().lower()
+        if email and email == recovery_email():
+            token = secrets.token_urlsafe(32)
+            with get_db() as db:
+                put_setting(db, "passwordReset", json.dumps({
+                    "hash": hashlib.sha256(token.encode()).hexdigest(), "expires": now + 1800,
+                    "password": password_fingerprint()}))
+            try:
+                send_mail(email, "Reset your store admin password",
+                          f"Open this link within 30 minutes to set a new password:\n\n{base}/admin#reset={token}\n\n"
+                          "If you did not ask for this, ignore this email.")
+            except Exception:
+                current_app.logger.exception("Password reset email failed")
+                record_problem(get_db, "security", "Password reset email could not be sent", "/admin")
+        return jsonify({"message": "If that is the recovery email, a reset link is on its way."})
+
+    @bp.post("/api/admin/reset")
+    def reset_password() -> Any:
+        payload = request.get_json(silent=True) or {}
+        new = str(payload.get("next", ""))
+        saved = json.loads(setting("passwordReset") or "{}")
+        digest = hashlib.sha256(str(payload.get("token", "")).encode()).hexdigest()
+        if (not saved or time.time() > saved["expires"] or not hmac.compare_digest(digest, saved["hash"])
+                or saved["password"] != password_fingerprint()):
+            return jsonify({"error": "This reset link is invalid or has expired."}), 400
+        if len(new) < 12:
+            return jsonify({"error": "Use at least 12 characters."}), 400
+        with get_db() as db:
+            used = db.execute("DELETE FROM store_settings WHERE key='passwordReset'").rowcount
+            if not used:
+                return jsonify({"error": "This reset link has already been used."}), 400
+            put_setting(db, "adminPasswordHash", generate_password_hash(new))
+        log_activity(get_db, "Reset the password by email")
+        return jsonify({"ok": True})
 
     # ---------- account and data ----------
     @bp.post("/api/admin/password")
