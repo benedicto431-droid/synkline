@@ -17,7 +17,7 @@
 </head>
 <body>
   <header class="ppk-header"><div class="container"><div class="ppk-header-row">
-    <a class="ppk-logo" href="/">{% if site.logoUrl %}<img src="{{ site.logoUrl }}" alt="{{ site.storeName }}" />{% else %}{{ site.storeName }}{% endif %}</a>
+    <a class="ppk-logo" href="/">{% if site.logoUrl %}<img src="{{ site.logoUrl }}" alt="{{ site.storeName }}" />{% else %}<img src="/static/images/laptop1.jpg" alt="{{ site.storeName }}" onerror="this.style.display='none';this.nextElementSibling.style.display='inline'" /><span style="display:none">{{ site.storeName }}</span>{% endif %}</a>
     <nav class="ppk-pagenav"><a href="/">Shop laptops</a><a href="/guides">Guides</a><a href="/contact">Contact</a></nav>
   </div></div></header>
   <main class="container ppk-article">
@@ -35,5 +35,6 @@
     <div><h4>Brands</h4>{% for b in brands[:6] %}<a href="/brand/{{ b.slug }}">{{ b.name }} laptops</a>{% endfor %}</div>
     <div><h4>Help</h4><a href="/guides">Buying guides</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/privacy">Privacy policy</a>{% if site.termsText %}<a href="/terms">Delivery, warranty &amp; returns</a>{% endif %}</div>
   </div></div></footer>
+<script defer src="/static/js/track.js"></script>
 </body>
 </html>
