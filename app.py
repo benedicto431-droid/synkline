@@ -26,6 +26,7 @@ from werkzeug.utils import secure_filename
 
 from guides_seed import SEED_GUIDES
 from seo import create_seo_blueprint
+from visitors import create_visitor_blueprint, init_visitor_columns
 from admin_routes import (
     create_admin_blueprint, device_name, get_site, init_admin_tables, log_activity, record_problem,
 )
@@ -280,6 +281,7 @@ def initialize_database() -> None:
                     (name, slug, idx),
                 )
         init_admin_tables(db)
+        init_visitor_columns(db)
         if db.execute("SELECT 1 FROM store_settings WHERE key = 'design2'").fetchone() is None:
             # First run of the new design: swap the old default blue for the new green, and add guides.
             db.execute("UPDATE store_settings SET value = '#0b7a55' WHERE key = 'accentColor' AND value = '#2469c9'")
@@ -508,31 +510,6 @@ def get_store_settings() -> Any:
                 or request.url_root.rstrip("/"),
         }
     )
-
-
-@app.post("/api/track")
-def track_page_visit() -> Any:
-    payload = request.get_json(silent=True) or {}
-    visitor_id = str(payload.get("visitorId", "")).strip()
-    path = str(payload.get("path", "")).split("?", 1)[0].strip()
-    if len(visitor_id) < 16 or len(visitor_id) > 80 or not path.startswith("/") or path.startswith("//"):
-        return jsonify({"error": "Invalid anonymous visit data."}), 400
-    if len(path) > 100:
-        path = path[:100]
-    salt = app.secret_key or "synkline-local-analytics"
-    if _signed_in():  # do not count the admin's own browsing
-        return jsonify({"ok": True})
-    visitor_hash = hashlib.sha256(f"{salt}:{visitor_id}".encode()).hexdigest()
-    referrer = str(payload.get("referrer", ""))[:300]
-    visited_at = datetime.now(timezone.utc).isoformat()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=90)).isoformat()
-    with get_db() as db:
-        db.execute("DELETE FROM page_visits WHERE visited_at < ?", (cutoff,))
-        db.execute(
-            "INSERT INTO page_visits (visitor_hash, path, visited_at, device, referrer) VALUES (?, ?, ?, ?, ?)",
-            (visitor_hash, path, visited_at, device_name(request.headers.get("User-Agent", "")), referrer),
-        )
-    return jsonify({"ok": True})
 
 
 @app.post("/api/admin/login")
@@ -1712,6 +1689,7 @@ def uploaded_image(filename: str) -> Any:
     return send_from_directory(UPLOAD_DIR, filename)
 
 
+app.register_blueprint(create_visitor_blueprint(get_db, require_admin, _signed_in))
 app.register_blueprint(create_admin_blueprint(
     get_db, require_admin, UPLOAD_DIR, DATA_DIR, password_ok, password_fingerprint))
 
