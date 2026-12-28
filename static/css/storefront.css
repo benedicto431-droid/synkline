@@ -1738,3 +1738,16 @@ table { border-collapse: collapse; }
   margin-top: 16px;
 }
 .ppk-receipt-actions .ppk-btn { flex: 1 1 auto; min-width: 160px; }
+
+/* ============================================================
+   ANNOUNCEMENT, VIDEOS, ABOUT, PROBLEM REPORT
+   ============================================================ */
+.ppk-announcement { background: var(--ppk-gold); color: var(--ppk-navy); text-align: center; font-weight: 700; padding: 8px 16px; }
+.ppk-videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.ppk-videos figure { margin: 0; background: #fff; border: 1px solid var(--ppk-border); border-radius: 14px; overflow: hidden; }
+.ppk-videos video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+.ppk-videos figcaption { padding: 12px 14px; }
+.ppk-about { white-space: pre-wrap; color: var(--ppk-muted); margin-top: 8px; }
+.ppk-report { border: 0; border-radius: 16px; padding: 24px; width: min(440px, calc(100vw - 24px)); }
+.ppk-report::backdrop { background: rgba(16, 35, 63, 0.5); }
+.ppk-report form { display: grid; gap: 14px; }
