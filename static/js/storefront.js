@@ -83,6 +83,9 @@
    receiptData: null,
     receiptLoading: false,
     route: location.pathname,
+    budget: "",
+    sort: "featured",
+    brandModal: "",
     categories: [],
     videos: [],
     productId: null,
@@ -95,7 +98,7 @@
     gridTitle: "This Week's Best-sellers",
     cart: loadCart(),
     compare: loadCompare(),
-    settings: { accentColor: "#2469c9", mpesaEnabled: false, offlinePaymentEnabled: true },
+    settings: { accentColor: "#0b7a55", mpesaEnabled: false, offlinePaymentEnabled: true },
     visitorId: getOrCreateVisitorId(),
     selectedProduct: null,
     galleryIndex: 0,
@@ -165,6 +168,10 @@
     const p = state.products.find((x) => x.id === pid);
     if (!p) return;
     const e = state.cart.find((i) => i.productId === pid);
+    if ((e?.quantity || 0) + qty > p.stock) {
+      toast(`Only ${p.stock} available.`, "error");
+      return;
+    }
     if (e) e.quantity += qty;
     else state.cart.push({ productId: pid, quantity: qty });
     saveCart();
@@ -256,9 +263,22 @@
     handleRoute();
   }
   window.addEventListener("popstate", () => {
+    state.brandModal = history.state?.brand || "";
+    renderModal();
+    if (state.route === location.pathname) return;
     state.route = location.pathname;
     handleRoute();
   });
+  const slugify = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+  // /brand/hp and /category/creator show the store already filtered.
+  function applyRouteFilters() {
+    const [, kind, slug] = state.route.split("/");
+    state.activeBrand = kind === "brand" ? state.brands.find((b) => b.slug === slug)?.name || "" : "";
+    state.category = kind === "category" ? state.categories.find((c) => slugify(c) === slug) || "" : "";
+    applyFilters();
+  }
+
   function handleRoute() {
     const path = state.route;
     if (path.startsWith("/product/")) {
@@ -270,6 +290,7 @@
       render();
     } else {
       state.productId = null;
+      applyRouteFilters();
       render();
     }
   }
@@ -297,19 +318,20 @@
   function renderHeader() {
     const count = cartCount();
     return `${renderImpersonationBanner()}<header class="ppk-header"><div class="container"><div class="ppk-header-row">
-      <a class="ppk-logo" href="/" data-nav="/">${site().logoUrl ? `<img src="${escapeHtml(safeImage(site().logoUrl))}" alt="${escapeHtml(site().storeName)}" />` : escapeHtml(site().storeName)}</a>
-      <form class="ppk-search" id="search-form"><input type="search" id="search-input" placeholder="Search laptops, brands, specs…" value="${escapeHtml(state.search)}" /><button type="submit"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</button></form>
+      <a class="ppk-logo" href="/" data-nav="/">${site().logoUrl ? `<img src="${escapeHtml(safeImage(site().logoUrl))}" alt="${escapeHtml(site().storeName)}" />` : `<i class="ppk-logo-mark">💻</i>${escapeHtml(site().storeName)}`}</a>
+      <form class="ppk-search" id="search-form" role="search"><input type="search" id="search-input" aria-label="Search laptops" placeholder="Search e.g. HP i5 16GB" value="${escapeHtml(state.search)}" /><button type="submit"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span>Search</span></button></form>
       <div class="ppk-actions">
-        <button class="ppk-action" id="open-cart-btn" aria-label="Open cart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg><span>Cart</span>${count > 0 ? `<span class="ppk-badge">${count}</span>` : ""}</button>
-        <a class="ppk-action" href="/admin" aria-label="Admin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>Account</span></a>
+        <a class="ppk-action ppk-hide-sm" href="/guides">📚<span>Guides</span></a>
+        <a class="ppk-action ppk-hide-sm" href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>Help</span></a>
+        <button class="ppk-action" id="open-cart-btn" aria-label="Open cart">🛒<span>Cart</span>${count > 0 ? `<b class="ppk-badge">${count}</b>` : ""}</button>
       </div>
-    </div>${renderCompareTray()}</div></header>`;
+    </div></div></header>${renderCompareTray()}`;
   }
 
   function renderCompareTray() {
     const c = compareCount();
     if (c === 0) {
-      return `<div class="ppk-compare-tray"><div class="container"><span>Compare (<strong>0</strong>) — select laptops to compare</span></div></div>`;
+      return "";
     }
     const items = state.compare
       .map((id) => state.products.find((p) => p.id === id))
@@ -330,16 +352,11 @@
   // BRAND TABS (replaces category nav)
   // ============================================================
   function renderNav() {
-    const activeBrand = (state.activeBrand || "").toLowerCase();
+    const active = state.activeBrand.toLowerCase();
     return `<nav class="ppk-nav" aria-label="Brands"><div class="container">
-      <a href="#" data-brand="" class="${!activeBrand ? "active" : ""}">All</a>
+      <a href="/" data-nav="/" class="${!active ? "active" : ""}">All laptops</a>
       ${state.brands
-        .map((b) => {
-          const isActive = b.slug.toLowerCase() === activeBrand;
-          return `<a href="#" data-brand="${escapeHtml(b.slug)}" class="${
-            isActive ? "active" : ""
-          }">${escapeHtml(b.name)}</a>`;
-        })
+        .map((b) => `<a href="/brand/${escapeHtml(b.slug)}" data-brand="${escapeHtml(b.slug)}" class="${b.name.toLowerCase() === active ? "active" : ""}">${escapeHtml(b.name)}</a>`)
         .join("")}
     </div></nav>`;
   }
@@ -352,16 +369,16 @@
     state.heroIndex %= slides().length;
     return `<section class="ppk-hero-carousel" id="hero-carousel">
       <div class="ppk-hero-slides" id="hero-slides" style="transform:translateX(-${state.heroIndex * 100}%)">${slides().map(
-        (s) =>
+        (s, i) =>
           `<div class="ppk-hero-slide"><img src="${escapeHtml(
             s.image
           )}" alt="${escapeHtml(
             s.title
           )}" /><div class="ppk-hero-overlay"><div class="ppk-hero-copy"><span class="ppk-hero-eyebrow">${escapeHtml(
             s.eyebrow
-          )}</span><h1>${escapeHtml(
+          )}</span><${i ? "h2" : "h1"}>${escapeHtml(
             s.title
-          )}</h1><p>${escapeHtml(
+          )}</${i ? "h2" : "h1"}><p>${escapeHtml(
             s.text
           )}</p><button class="ppk-hero-cta" data-scroll="products">${escapeHtml(
             s.cta
@@ -420,70 +437,107 @@
   // ============================================================
   // FILTER BAR
   // ============================================================
+  const BUDGETS = [
+    ["", "Any budget", 0, Infinity],
+    ["a", "Under 30K", 0, 30000],
+    ["b", "30K – 60K", 30000, 60000],
+    ["c", "60K – 100K", 60000, 100000],
+    ["d", "Over 100K", 100000, Infinity],
+  ];
+
   function renderFilterbar() {
-    const cats = ["", ...state.categories];
-    const active = (state.category || "").toLowerCase();
+    const chip = (label, attr, value, on) => `<button class="ppk-chip ${on ? "active" : ""}" ${attr}="${escapeHtml(value)}" aria-pressed="${on}">${escapeHtml(label)}</button>`;
     const total = state.filteredProducts.length;
-    return `<div class="ppk-filterbar">
-      <div class="ppk-chips">${cats
-        .map((c) => {
-          const isActive = (c || "").toLowerCase() === active;
-          return `<button class="ppk-chip ${
-            isActive ? "active" : ""
-          }" data-category="${escapeHtml(c)}">${escapeHtml(c || "All Laptops")}</button>`;
-        })
-        .join("")}</div>
-      <div class="ppk-filter-meta">Showing <strong>${total}</strong> laptop${
-      total === 1 ? "" : "s"
-    }${state.search ? ` for “${escapeHtml(state.search)}”` : ""}${
-      state.activeBrand ? ` in ${escapeHtml(state.activeBrand)}` : ""
-    }</div>
+    return `<div class="ppk-filterbar" id="filterbar">
+      <div class="ppk-filter-row"><b>Type</b><div class="ppk-chips">${["", ...state.categories].map((c) => chip(c || "All", "data-category", c, c.toLowerCase() === state.category.toLowerCase())).join("")}</div></div>
+      <div class="ppk-filter-row"><b>Budget (KES)</b><div class="ppk-chips">${BUDGETS.map(([id, label]) => chip(label, "data-budget", id, id === state.budget)).join("")}</div></div>
+      <div class="ppk-filter-meta"><span><strong>${total}</strong> laptop${total === 1 ? "" : "s"} found${state.search ? ` for “${escapeHtml(state.search)}”` : ""}</span>
+        <label>Sort <select id="sort-select">${[["featured", "Recommended"], ["low", "Price: low to high"], ["high", "Price: high to low"]].map(([v, l]) => `<option value="${v}" ${v === state.sort ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>
     </div>`;
   }
 
   // ============================================================
   // PRODUCT GRID
   // ============================================================
+  const askLink = (text) => `${waLink()}?text=${encodeURIComponent(text)}`;
+
   function renderProductCard(p) {
-    const img = safeImage(p.images?.[0]);
     const sc = p.stock <= 0 ? "out" : p.stock <= 3 ? "low" : "in";
-    const st =
-      p.stock <= 0
-        ? "Out of stock"
-        : p.stock <= 3
-        ? `Only ${p.stock} left`
-        : "In stock";
-    return `<a class="ppk-card" href="/product/${escapeHtml(
-      p.id
-    )}" data-nav="/product/${escapeHtml(p.id)}">
+    const st = p.stock <= 0 ? "Out of stock" : p.stock <= 3 ? `Only ${p.stock} left` : "In stock";
+    const url = `/product/${escapeHtml(p.id)}`;
+    const specs = ["Processor", "Memory", "Storage", "Screen"].map((k) => p.specs?.[k]).filter(Boolean);
+    return `<article class="ppk-card">
       <div class="ppk-card-media">
-        <img src="${escapeHtml(img)}" alt="${escapeHtml(
-      p.name
-    )}" loading="lazy" />
-        ${p.featured ? `<span class="ppk-card-tag featured">Featured</span>` : ""}
-        ${p.stock <= 0 ? `<span class="ppk-card-tag">Sold Out</span>` : ""}
-        <label class="ppk-card-compare" onclick="event.stopPropagation()"><input type="checkbox" data-compare-toggle="${escapeHtml(
-          p.id
-        )}" ${isComparing(p.id) ? "checked" : ""} />Compare</label>
+        <a href="${url}" data-nav="${url}"><img src="${escapeHtml(safeImage(p.images?.[0]))}" alt="${escapeHtml(p.name)}" loading="lazy" /></a>
+        ${p.featured ? `<span class="ppk-card-tag featured">★ Top pick</span>` : ""}
+        <label class="ppk-card-compare"><input type="checkbox" data-compare-toggle="${escapeHtml(p.id)}" ${isComparing(p.id) ? "checked" : ""} />Compare</label>
       </div>
       <div class="ppk-card-body">
         <span class="ppk-card-brand">${escapeHtml(p.brand)}</span>
-        <span class="ppk-card-title">${escapeHtml(p.name)}</span>
+        <a class="ppk-card-title" href="${url}" data-nav="${url}">${escapeHtml(p.name)}</a>
+        <div class="ppk-card-specs">${specs.map((v) => `<span>${escapeHtml(v)}</span>`).join("")}</div>
         <span class="ppk-card-price">${money(p.price)}</span>
         <span class="ppk-card-stock ${sc}">${st}</span>
+        <div class="ppk-card-buttons">
+          <button class="ppk-btn ppk-btn-primary" data-add="${escapeHtml(p.id)}" ${p.stock <= 0 ? "disabled" : ""}>Add to cart</button>
+          <a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink(`Hi, I'm interested in the ${p.name} (${money(p.price)}).`))}" target="_blank" rel="noopener" aria-label="Ask about ${escapeHtml(p.name)} on WhatsApp">💬</a>
+        </div>
       </div>
-    </a>`;
+    </article>`;
   }
 
-  function renderProductGrid(products, title = "This Week's Best-sellers") {
-    return `<section class="ppk-section" id="products"><div class="ppk-section-head"><h2>${escapeHtml(
-      title
-    )}</h2><button class="ppk-section-link" data-category="">View all →</button></div>${
+  function renderProductGrid(products, title) {
+    return `<section class="ppk-section" id="products"><div class="ppk-section-head"><h2>${escapeHtml(title)}</h2></div>${
       products.length
         ? `<div class="ppk-grid">${products.map(renderProductCard).join("")}</div>`
-        : `<div class="ppk-empty"><h3>No laptops found</h3><p>Try a different search or brand.</p></div>`
+        : `<div class="ppk-empty"><h3>No laptops match yet</h3><p>Change the filters, or tell us what you need and we'll help.</p><p class="ppk-empty-actions"><button class="ppk-btn" data-reset>Clear filters</button> <a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink("Hi, I'm looking for a laptop. Can you help?"))}" target="_blank" rel="noopener">💬 Ask on WhatsApp</a></p></div>`
     }</section>`;
   }
+
+  // ============================================================
+  // BRAND POP-UP
+  // ============================================================
+  function renderModal() {
+    const root = document.querySelector("#modal-root");
+    const brand = state.brands.find((b) => b.slug === state.brandModal);
+    document.body.classList.toggle("ppk-locked", Boolean(brand));
+    if (!brand) {
+      root.innerHTML = "";
+      return;
+    }
+    const scroll = root.querySelector(".ppk-modal-body")?.scrollTop || 0;
+    const items = state.products.filter((p) => p.brand.toLowerCase() === brand.name.toLowerCase()).sort((a, b) => a.price - b.price);
+    const name = escapeHtml(brand.name);
+    root.innerHTML = `<div class="ppk-modal-backdrop" data-close-modal></div>
+      <div class="ppk-modal" role="dialog" aria-modal="true" aria-labelledby="brand-title">
+        <div class="ppk-modal-head"><div><h2 id="brand-title">${name} laptops</h2><p>${items.length ? `${items.length} available, lowest price first` : "None listed right now"}</p></div>
+          <div class="ppk-modal-actions">${cartCount() ? `<button class="ppk-btn ppk-btn-sm" data-modal-cart>🛒 Cart (${cartCount()})</button>` : ""}<button class="ppk-modal-close" data-close-modal aria-label="Close">×</button></div></div>
+        <div class="ppk-modal-body">${
+          items.length
+            ? `<div class="ppk-grid">${items.map(renderProductCard).join("")}</div>`
+            : `<div class="ppk-empty"><h3>Looking for a ${name}?</h3><p>Tell us your budget and what you'll use it for.</p><p class="ppk-empty-actions"><a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink(`Hi, do you have any ${brand.name} laptops?`))}" target="_blank" rel="noopener">💬 Ask about ${name}</a></p></div>`
+        }</div>
+      </div>`;
+    root.querySelector(".ppk-modal-body").scrollTop = scroll;
+  }
+
+  function openBrand(slug) {
+    state.brandModal = slug;
+    history.pushState({ brand: slug }, "");
+    renderModal();
+    document.querySelector(".ppk-modal-close")?.focus();
+    trackVisit(`/brand/${slug}`);
+  }
+  function closeBrand() {
+    if (history.state?.brand) history.back(); // the popstate handler closes it
+    else {
+      state.brandModal = "";
+      renderModal();
+    }
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.brandModal) closeBrand();
+  });
 
   // ============================================================
   // CONTACT FAB
@@ -506,10 +560,6 @@
         <svg class="ppk-icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 6L6 18M6 6l12 12"/></svg>
       </button>
     </div>`;
-  }
-
-  function renderWeonline() {
-    return `<div class="ppk-weonline"><div class="ppk-weonline-bubble"><strong>We're Online! 🙋</strong>Do you need help buying?<a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">Chat with us →</a></div></div>`;
   }
 
   function renderCartDrawer() {
@@ -577,13 +627,15 @@
       .join("");
     return `<footer class="ppk-footer"><div class="container"><div class="ppk-footer-grid">
       <div><h4>${escapeHtml(site().storeName)}</h4><p>${escapeHtml(site().footerText)}</p>${social}</div>
-      <div><h4>Shop</h4><a href="#" data-brand="">All Laptops</a>${state.brands
-        .slice(0, 4)
-        .map((b) => `<a href="#" data-brand="${escapeHtml(b.slug)}">${escapeHtml(b.name)}</a>`)
-        .join("")}</div>
-      <div><h4>Support</h4><a href="${escapeHtml(telLink())}">Call Us</a><a href="mailto:${escapeHtml(site().email)}">Email Us</a><a href="/checkout" data-nav="/checkout">Checkout</a><a href="#" data-report>Report a problem</a><a href="/admin">Admin</a></div>
-      <div><h4>Contact</h4><a href="${escapeHtml(telLink())}">📞 ${escapeHtml(site().phone)}</a><a href="mailto:${escapeHtml(site().email)}">✉️ ${escapeHtml(site().email)}</a><p style="margin-top:6px">${escapeHtml(site().location)}</p></div>
-    </div><div class="ppk-footer-bottom">© ${new Date().getFullYear()} ${escapeHtml(site().storeName)}. All rights reserved.</div></div></footer>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}`;
+      <div><h4>Shop by brand</h4>${state.brands.slice(0, 6).map((b) => `<a href="/brand/${escapeHtml(b.slug)}" data-brand="${escapeHtml(b.slug)}">${escapeHtml(b.name)} laptops</a>`).join("")}</div>
+      <div><h4>Help</h4><a href="/guides">Buying guides</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/privacy">Privacy policy</a>${site().termsText ? `<a href="/terms">Delivery, warranty &amp; returns</a>` : ""}<a href="#" data-report>Report a problem</a></div>
+      <div><h4>Talk to us</h4><a href="${escapeHtml(telLink())}">📞 ${escapeHtml(site().phone)}</a><a href="mailto:${escapeHtml(site().email)}">✉️ ${escapeHtml(site().email)}</a><p style="margin-top:6px">${escapeHtml(site().location)}</p></div>
+    </div><div class="ppk-footer-bottom">© ${new Date().getFullYear()} ${escapeHtml(site().storeName)}. All rights reserved. · <a href="/admin">Admin</a></div></div></footer>`;
+  }
+
+  // Things that float above the page.
+  function renderOverlays() {
+    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">🏠<span>Home</span></a><button data-scroll="filterbar">🔎<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>WhatsApp</span></a><button id="open-cart-btn">🛒<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderCartDrawer()}`;
   }
 
   // Videos uploaded in the admin. With a product id, only that product's videos.
@@ -600,11 +652,24 @@
     return `<section class="ppk-section ppk-panel"><h2>${escapeHtml(site().aboutTitle || "About us")}</h2><p class="ppk-about">${escapeHtml(site().aboutText)}</p></section>`;
   }
 
+  function renderFaq() {
+    const faqs = [
+      ["Do I need an account to order?", "No. Add a laptop to your cart and check out as a guest."],
+      ["How can I pay?", state.settings.mpesaEnabled ? "With M-Pesa at checkout, or by offline payment." : "Choose offline payment at checkout and we'll contact you."],
+      ["How do I choose the right laptop?", "Filter by type and budget, tick Compare on up to four laptops, or message us on WhatsApp."],
+    ];
+    return `<section class="ppk-section"><div class="ppk-section-head"><h2>Common questions</h2><a class="ppk-section-link" href="/guides">Read our buying guides →</a></div><div class="ppk-faq">${faqs.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div></section>`;
+  }
+
   function renderHome() {
-    return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${renderHeroCarousel()}${renderFeatures()}${renderFilterbar()}${renderProductGrid(
-      state.filteredProducts,
-      state.gridTitle
-    )}${renderVideos()}${renderAbout()}</main>${renderFooter()}`;
+    const [, kind] = state.route.split("/");
+    const name = state.activeBrand || state.category;
+    const filtered = kind === "brand" || kind === "category";
+    return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${
+      filtered
+        ? `<div class="ppk-listing-head"><p class="ppk-crumbs"><a href="/" data-nav="/">Home</a> / ${escapeHtml(name)}</p><h1>${escapeHtml(name)} laptops in Kenya</h1></div>`
+        : `${renderHeroCarousel()}${renderFeatures()}`
+    }${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}${filtered ? "" : `${renderVideos()}${renderFaq()}${renderAbout()}`}</main>`;
   }
 
   // ============================================================
@@ -613,7 +678,7 @@
   function renderDetail() {
     const p = state.selectedProduct;
     if (!p) {
-      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container"><div class="ppk-empty"><h3>Laptop not found</h3><p>It may have been removed.</p></div></main>${renderFooter()}`;
+      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container"><div class="ppk-empty"><h3>Laptop not found</h3><p>It may have been removed.</p></div></main>`;
     }
     const imgs = (p.images?.length ? p.images : [FALLBACK_IMAGE]).map(safeImage);
     const active = imgs[state.galleryIndex] || imgs[0];
@@ -705,7 +770,7 @@
         <div class="ppk-section-head"><h2>Similar laptops</h2></div>
         <div id="similar-grid" class="ppk-similar-grid"></div>
       </section>
-    </main>${renderFooter()}`;
+    </main>`;
   }
 
   function renderAssistant() {
@@ -746,7 +811,7 @@
       .map((id) => state.products.find((p) => p.id === id))
       .filter(Boolean);
     if (!items.length) {
-      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container ppk-compare-page"><div class="ppk-empty"><h3>Nothing to compare yet</h3><p>Select laptops from the showroom to compare them side by side.</p><button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px">Browse laptops</button></div></main>${renderFooter()}`;
+      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container ppk-compare-page"><div class="ppk-empty"><h3>Nothing to compare yet</h3><p>Select laptops from the showroom to compare them side by side.</p><button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px">Browse laptops</button></div></main>`;
     }
     const keys = Array.from(
       new Set(items.flatMap((p) => Object.keys(p.specs || {})))
@@ -822,7 +887,7 @@
             : ""
         }
       </div>
-    </main>${renderFooter()}`;
+    </main>`;
   }
 
   // ============================================================
@@ -837,7 +902,7 @@
       .filter(Boolean);
     const total = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
     if (!items.length && !state.orderResult) {
-      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container"><div class="ppk-empty" style="margin:40px 0"><h3>Your cart is empty</h3><p>Add a laptop to continue to checkout.</p><button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px">Browse laptops</button></div></main>${renderFooter()}`;
+      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container"><div class="ppk-empty" style="margin:40px 0"><h3>Your cart is empty</h3><p>Add a laptop to continue to checkout.</p><button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px">Browse laptops</button></div></main>`;
     }
     if (state.orderResult) return renderOrderSuccess();
     const mpesa = state.settings.mpesaEnabled;
@@ -915,7 +980,7 @@
           )}</span></div>
         </section>
       </div>
-    </main>${renderFooter()}`;
+    </main>`;
   }
 
     function renderOrderSuccess() {
@@ -977,26 +1042,48 @@
         ${receiptBlock}
         <div style="margin-top:20px"><button class="ppk-btn" data-nav="/">Continue shopping</button></div>
       </section>
-    </main>${renderFooter()}`;
+    </main>`;
   }
   // ============================================================
   // RENDER
   // ============================================================
   function render() {
     stopHeroTimer();
+    let title = `Laptops for Sale in Kenya | ${site().storeName}`;
     if (state.route === "/checkout") {
       app.innerHTML = renderCheckout();
+      title = `Checkout | ${site().storeName}`;
     } else if (state.route === "/compare") {
       app.innerHTML = renderComparePage();
+      title = `Compare | ${site().storeName}`;
     } else if (state.route.startsWith("/product/")) {
       app.innerHTML = renderDetail();
+      if (state.selectedProduct) title = `${state.selectedProduct.name} Price in Kenya | ${site().storeName}`;
       loadSimilarProducts();
       scrollAssistantToBottom();
     } else {
       app.innerHTML = renderHome();
+      const name = state.activeBrand || state.category;
+      if (name) title = `${name} Laptops in Kenya | ${site().storeName}`;
       startHeroTimer();
     }
+    document.title = title;
+    document.querySelector("#footer-root").innerHTML = renderFooter() + renderOverlays();
+    renderModal();
+    showAd();
     attachCommonListeners();
+  }
+
+  // One ad unit that stays put between page content and footer, so it is never reloaded by re-rendering.
+  let adRequested = false;
+  function showAd() {
+    const slot = document.querySelector("#ad-slot");
+    if (!slot) return;
+    slot.hidden = ["/checkout", "/compare"].includes(state.route);
+    if (!slot.hidden && !adRequested) {
+      adRequested = true;
+      (window.adsbygoogle = window.adsbygoogle || []).push({});
+    }
   }
 
   // ============================================================
@@ -1016,7 +1103,7 @@
       state.products = products;
       state.settings = settings;
       state.brands = brands;
-      applyAccentColor(settings.accentColor || "#2469c9");
+      applyAccentColor(settings.accentColor || "#0b7a55");
       applyFilters();
       trackVisit(location.pathname);
       try {
@@ -1062,27 +1149,23 @@
   }
 
   function applyFilters() {
-    const s = (state.search || "").toLowerCase().trim();
-    const c = (state.category || "").toLowerCase().trim();
-    const b = (state.activeBrand || "").toLowerCase().trim();
+    const words = state.search.toLowerCase().split(/\s+/).filter(Boolean);
+    const c = state.category.toLowerCase();
+    const b = state.activeBrand.toLowerCase();
+    const [, , min, max] = BUDGETS.find(([id]) => id === state.budget);
     state.filteredProducts = state.products.filter((p) => {
-      const h = [
-        p.name,
-        p.brand,
-        p.category,
-        p.description,
-        ...Object.values(p.specs || {}),
-      ]
-        .join(" ")
-        .toLowerCase();
+      // Every word must appear; "16GB" also matches "16 GB".
+      const h = [p.name, p.brand, p.category, p.description, ...Object.values(p.specs || {})].join(" ").toLowerCase();
+      const tight = h.replace(/\s+/g, "");
       return (
-        (!s || h.includes(s)) &&
+        words.every((w) => h.includes(w) || tight.includes(w)) &&
         (!c || (p.category || "").toLowerCase() === c) &&
-        (!b || (p.brand || "").toLowerCase() === b)
+        (!b || (p.brand || "").toLowerCase() === b) &&
+        p.price >= min && (max === Infinity || p.price < max)
       );
     });
-    state.gridTitle =
-      s || c || b ? "Search results" : "This Week's Best-sellers";
+    if (state.sort !== "featured") state.filteredProducts.sort((x, y) => (state.sort === "low" ? x.price - y.price : y.price - x.price));
+    state.gridTitle = words.length || c || b || state.budget ? "Matching laptops" : "Laptops for sale";
   }
 
   function applyAccentColor(color) {
@@ -1121,6 +1204,12 @@
   }
 
   function handleChange(e) {
+    if (e.target.id === "sort-select") {
+      state.sort = e.target.value;
+      applyFilters();
+      updateListing();
+      return;
+    }
     const c = e.target.closest("[data-compare-toggle]");
     if (c) {
       e.stopPropagation();
@@ -1129,6 +1218,42 @@
   }
 
   function handleClick(e) {
+    const newTab = e.ctrlKey || e.metaKey || e.shiftKey;
+    const brandLink = e.target.closest("[data-brand]");
+    if (brandLink && !newTab) {
+      e.preventDefault();
+      openBrand(brandLink.dataset.brand);
+      return;
+    }
+    if (e.target.closest("[data-close-modal]")) {
+      closeBrand();
+      return;
+    }
+    const add = e.target.closest("[data-add]");
+    if (add) {
+      addToCart(add.dataset.add);
+      return;
+    }
+    if (e.target.closest("[data-modal-cart]")) {
+      state.brandModal = "";
+      history.replaceState({}, "");
+      state.cartDrawerOpen = true;
+      render();
+      return;
+    }
+    const budget = e.target.closest("[data-budget]");
+    if (budget) {
+      state.budget = budget.dataset.budget;
+      applyFilters();
+      updateListing();
+      return;
+    }
+    if (e.target.closest("[data-reset]")) {
+      state.search = state.category = state.activeBrand = state.budget = "";
+      applyFilters();
+      render();
+      return;
+    }
     if (e.target.closest("[data-report]")) {
       e.preventDefault();
       openReport();
@@ -1187,7 +1312,12 @@
 
     const nav = e.target.closest("[data-nav]");
     if (nav) {
+      if (newTab) return;
       e.preventDefault();
+      if (state.brandModal) {
+        state.brandModal = "";
+        history.replaceState({}, "");
+      }
       navigate(nav.dataset.nav);
       return;
     }
@@ -1199,20 +1329,12 @@
         ?.scrollIntoView({ behavior: "smooth" });
       return;
     }
-    const brandBtn = e.target.closest("[data-brand]");
-    if (brandBtn) {
-      e.preventDefault();
-      state.activeBrand = brandBtn.dataset.brand || "";
-      applyFilters();
-      render();
-      return;
-    }
     const cat = e.target.closest("[data-category]");
     if (cat) {
       e.preventDefault();
       state.category = cat.dataset.category || "";
       applyFilters();
-      render();
+      updateListing();
       return;
     }
 
@@ -1349,15 +1471,16 @@
       state.search = e.target.value;
       if (state.route === "/") {
         applyFilters();
-        const g = document.querySelector("#products");
-        if (g) {
-          const html =
-            renderFilterbar() +
-            renderProductGrid(state.filteredProducts, state.gridTitle);
-          g.outerHTML = html;
-        }
+        updateListing();
       }
     }
+  }
+
+  function updateListing() {
+    const bar = document.querySelector("#filterbar");
+    const grid = document.querySelector("#products");
+    if (bar) bar.outerHTML = renderFilterbar();
+    if (grid) grid.outerHTML = renderProductGrid(state.filteredProducts, state.gridTitle);
   }
 
   // ============================================================
