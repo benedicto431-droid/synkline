@@ -397,6 +397,27 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
         log_activity(get_db, f"Order {reference} marked {status}")
         return jsonify({"ok": True})
 
+    @bp.delete("/api/admin/orders/<reference>")
+    @require_admin
+    def delete_order(reference: str) -> Any:
+        restock = request.args.get("restock") == "1"
+        with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            order = db.execute("SELECT * FROM orders WHERE reference=?", (reference,)).fetchone()
+            if not order:
+                return jsonify({"error": "Order not found."}), 404
+            if order["payment_status"] == "pending" and order["payment_updated_at"]:
+                asked = datetime.fromisoformat(order["payment_updated_at"])
+                if datetime.now(timezone.utc) - asked < timedelta(minutes=15):
+                    return jsonify({"error": "An M-Pesa payment is in progress. Try again in 15 minutes."}), 409
+            if restock and order["status"] != "cancelled":  # cancelled orders already returned their stock
+                for item in json.loads(order["items_json"]):
+                    db.execute("UPDATE products SET stock=stock+? WHERE id=?", (item["quantity"], item["productId"]))
+            db.execute("DELETE FROM orders WHERE reference=?", (reference,))
+        paid = ", paid" if order["payment_status"] == "paid" else ""
+        log_activity(get_db, f"Deleted order {reference} (KES {order['total']:,.0f}{paid})")
+        return "", 204
+
     @bp.get("/api/admin/overview")
     @require_admin
     def overview() -> Any:
@@ -407,7 +428,7 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
         with get_db() as db:
             orders = db.execute("SELECT * FROM orders").fetchall()
             products = db.execute("SELECT id,name,brand,stock,price FROM products").fetchall()
-            visits = db.execute("SELECT * FROM page_visits ORDER BY id DESC").fetchall()
+            visits = db.execute("SELECT * FROM page_visits WHERE kind='view' ORDER BY id DESC").fetchall()
             open_problems = db.execute("SELECT COUNT(*) AS c FROM problems WHERE resolved=0").fetchone()["c"]
         names = {p["id"]: p["name"] for p in products}
         in_range = [o for o in orders if _day(o["created_at"]) >= since]
