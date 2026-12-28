@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en-KE">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ title }} | {{ site.storeName }}</title>
+  <meta name="description" content="{{ description }}" />
+  <link rel="canonical" href="{{ base_url }}{{ path }}" />
+  <meta property="og:title" content="{{ title }}" />
+  <meta property="og:description" content="{{ description }}" />
+  <meta property="og:url" content="{{ base_url }}{{ path }}" />
+  <link rel="icon" type="image/png" sizes="96x96" href="/static/images/favicon-96.png" />
+  {% for item in schema %}<script type="application/ld+json">{{ item | tojson }}</script>{% endfor %}
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/storefront.css?v={{ version }}" />
+  {% if site.adsenseClient %}<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={{ site.adsenseClient }}" crossorigin="anonymous"></script>{% endif %}
+</head>
+<body>
+  <header class="ppk-header"><div class="container"><div class="ppk-header-row">
+    <a class="ppk-logo" href="/">{% if site.logoUrl %}<img src="{{ site.logoUrl }}" alt="{{ site.storeName }}" />{% else %}{{ site.storeName }}{% endif %}</a>
+    <nav class="ppk-pagenav"><a href="/">Shop laptops</a><a href="/guides">Guides</a><a href="/contact">Contact</a></nav>
+  </div></div></header>
+  <main class="container ppk-article">
+    <p class="ppk-crumbs"><a href="/">Home</a> / {% if article %}<a href="/guides">Guides</a> / {% endif %}{{ title }}</p>
+    <h1>{{ title }}</h1>
+    {{ body }}
+    {% if article and site.adsenseClient and site.adsenseSlot %}
+    <div class="ppk-ad"><small>Advertisement</small><ins class="adsbygoogle" style="display:block" data-ad-client="{{ site.adsenseClient }}" data-ad-slot="{{ site.adsenseSlot }}" data-ad-format="auto" data-full-width-responsive="true"></ins></div>
+    <script>(window.adsbygoogle = window.adsbygoogle || []).push({});</script>
+    {% endif %}
+    <p class="ppk-article-cta"><a class="ppk-btn ppk-btn-primary" href="/">Browse laptops</a> <a class="ppk-btn" href="https://wa.me/{{ site.whatsapp }}" rel="noopener">Ask us on WhatsApp</a></p>
+  </main>
+  <footer class="ppk-footer"><div class="container"><div class="ppk-footer-grid">
+    <div><h4>{{ site.storeName }}</h4><p>{{ site.footerText }}</p></div>
+    <div><h4>Brands</h4>{% for b in brands[:6] %}<a href="/brand/{{ b.slug }}">{{ b.name }} laptops</a>{% endfor %}</div>
+    <div><h4>Help</h4><a href="/guides">Buying guides</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/privacy">Privacy policy</a>{% if site.termsText %}<a href="/terms">Delivery, warranty &amp; returns</a>{% endif %}</div>
+  </div></div></footer>
+</body>
+</html>
