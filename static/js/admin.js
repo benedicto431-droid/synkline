@@ -101,6 +101,28 @@
   const search = () => `<input type="search" placeholder="Search…" data-input="search" value="${esc(state.q)}">`;
   const matches = (item) => !state.q || JSON.stringify(item).toLowerCase().includes(state.q.toLowerCase());
 
+  const device = (p) => [p.device, p.model].filter(Boolean).join(" · ") || "Unknown";
+  const EVENT = { view: "Viewed", search: "Searched", cart: "Added to cart", whatsapp: "Clicked WhatsApp", order: "Placed order" };
+
+  async function journey(id) {
+    const p = await api(`/api/admin/visitors/${id}`);
+    const info = [["Device", device(p)], ["System", p.os], ["Browser", p.browser], ["Screen", p.screen], ["Language", p.language],
+      ["Network address (shortened)", p.ip], ["Came from", p.source || "Direct or unknown"], ["First seen", when(p.firstSeen)], ["Last seen", when(p.lastSeen)], ["Visits", p.visits]];
+    modal(p.customer ? esc(p.customer.name) : `Visitor ${esc(id.slice(0, 6))}`, `${p.customer ? `<p>${esc(p.customer.phone)} · ${esc(p.customer.email)}<br>Orders: ${esc(p.orders.join(", "))}</p><br>` : ""}
+      <table>${info.map(([k, v]) => `<tr><th>${k}</th><td>${esc(v || "Unknown")}</td></tr>`).join("")}</table><br><h2>Journey (newest first)</h2>
+      <table>${p.events.reverse().map((e) => `<tr><td class="muted">${when(e.at)}</td><td><b>${EVENT[e.kind]}</b> ${esc(e.kind === "view" ? e.page : e.detail || e.page)}</td></tr>`).join("")}</table><br>
+      <button class="btn danger" data-act="forget" data-id="${esc(id)}">Delete this visitor's history</button>`);
+  }
+
+  function deleteOrder(reference) {
+    const o = state.data.orders.find((x) => x.reference === reference);
+    const notSent = ["received", "processing"].includes(o.status);
+    modal(`Delete order ${esc(o.reference)}?`, `<p>${esc(o.name)} · ${money(o.total)} · ${esc(o.paymentStatus)}</p><br>
+      <p>This cannot be undone.${o.paymentStatus === "paid" ? " <b>This order is paid: deleting it removes it from your sales totals.</b>" : ""}</p><br>
+      ${o.status === "cancelled" ? "" : `<label><input type="checkbox" id="restock" ${notSent && o.paymentStatus !== "paid" ? "checked" : ""}> Put the items back in stock</label><br><br>`}
+      <button class="btn danger" data-act="confirm-delete-order" data-id="${esc(o.reference)}">Delete order</button>`);
+  }
+
   // ---------- views ----------
   const views = {
     async dashboard() {
@@ -113,13 +135,19 @@
         ${bars("Low stock (3 or fewer left)", d.lowStock.map((p) => ({ name: p.name, value: p.stock })))}</div>`, rangePicker()];
     },
     async analytics() {
-      const d = await api(`/api/admin/overview?days=${state.days}`);
+      const [d, v] = await Promise.all([api(`/api/admin/overview?days=${state.days}`), api(`/api/admin/visitors?days=${state.days}`)]);
       const t = d.traffic;
       return [`<div class="stats">${stat("Visitors", t.visitors)}${stat("Page views", t.views)}${stat("Views per visitor", t.visitors ? (t.views / t.visitors).toFixed(1) : 0)}${stat("Orders per 100 visitors", t.visitors ? ((d.sales.orders / t.visitors) * 100).toFixed(1) : 0)}</div>
         <div class="grid">${chart("Visitors per day", d.labels, t.visitorsByDay)}${chart("Page views per day", d.labels, t.viewsByDay)}
         ${bars("Most viewed laptops", t.topProducts.map((p) => ({ name: p.name, value: p.views })))}${bars("Top pages", t.topPages)}
         ${bars("Devices", t.devices)}${bars("Where visitors came from", t.referrers)}</div>
-        <h2>Latest visits</h2>${table(["Time", "Visitor", "Page", "Device"], t.recent.map((v) => `<tr><td>${when(v.at)}</td><td>${esc(v.visitor)}</td><td>${esc(v.path)}</td><td>${esc(v.device)}</td></tr>`), "No visits recorded yet.")}`, rangePicker()];
+        <h2>Visitors</h2>
+        <div class="stats">${stat("On the site now", v.online)}${stat("Came back again", v.returning)}${stat("Added to cart", v.cartAdds)}${stat("WhatsApp clicks", v.whatsappClicks)}</div>
+        <div class="grid">${bars("Browsers", v.browsers)}${bars("Phone and computer systems", v.systems)}${bars("What people searched for", v.searches)}</div>
+        ${search()}
+        ${table(["Visitor", "Last seen", "Device", "Came from", "Visits / pages", ""], v.visitors.map((p) => `<tr><td>${p.customer ? `<b>${esc(p.customer.name)}</b><div class="muted">${esc(p.customer.phone)}</div>` : `Visitor ${esc(p.id.slice(0, 6))}`} ${p.online ? `<span class="tag paid">online</span>` : ""}</td>
+          <td>${when(p.lastSeen)}<div class="muted">${esc(p.lastPage)}</div></td><td>${esc(device(p))}<div class="muted">${esc(p.os)} · ${esc(p.browser)}</div></td>
+          <td>${esc(p.source || "Direct or unknown")}</td><td>${p.visits} / ${p.views}</td><td><button class="btn" data-act="journey" data-id="${esc(p.id)}">View journey</button></td></tr>`), "No visitors recorded yet.")}`, rangePicker()];
     },
     async orders() {
       state.data.orders = await api("/api/admin/orders");
@@ -127,7 +155,7 @@
         <td><button class="btn" data-act="view-order" data-id="${esc(o.reference)}">${esc(o.reference)}</button><div class="muted">${when(o.createdAt)}</div></td>
         <td>${esc(o.name)}<div class="muted">${esc(o.phone)}</div></td><td>${money(o.total)}</td>
         <td>${tag(o.paymentStatus)} <span class="muted">${esc(o.paymentMethod)}</span>${o.paymentMethod === "offline" ? `<br><button class="btn" data-act="pay" data-id="${esc(o.reference)}" data-next="${o.paymentStatus === "paid" ? "unpaid" : "paid"}">Mark ${o.paymentStatus === "paid" ? "unpaid" : "paid"}</button>` : ""}</td>
-        <td><select data-change="status" data-id="${esc(o.reference)}">${STATUSES.map((s) => `<option ${s === o.status ? "selected" : ""}>${s}</option>`).join("")}</select></td></tr>`);
+        <td><button class="btn danger" data-act="delete-order" data-id="${esc(o.reference)}" style="float:right">Delete</button><select data-change="status" data-id="${esc(o.reference)}">${STATUSES.map((s) => `<option ${s === o.status ? "selected" : ""}>${s}</option>`).join("")}</select></td></tr>`);
       return [table(["Order", "Customer", "Total", "Payment", "Status"], rows, "No orders found."), `${search()}<button class="btn" data-act="csv">⬇ Export CSV</button>`];
     },
     async products() {
@@ -279,6 +307,13 @@
     menu: () => $(".side").classList.toggle("open"),
     close: () => $("dialog").close(),
     csv: exportCsv,
+    journey: (el) => journey(el.dataset.id),
+    "delete-order": (el) => deleteOrder(el.dataset.id),
+    "confirm-delete-order": async (el) => {
+      await api(`/api/admin/orders/${el.dataset.id}?restock=${$("#restock")?.checked ? 1 : 0}`, "DELETE");
+      $("dialog").close(); toast("Order deleted."); await show();
+    },
+    forget: async (el) => { if (!confirm("Delete everything recorded about this visitor?")) return; await api(`/api/admin/visitors/${el.dataset.id}`, "DELETE"); $("dialog").close(); toast("Deleted."); await show(); },
     "edit-product": (el) => editProduct(el.dataset.id),
     "edit-term": (el) => editTerm(el.dataset.kind, el.dataset.id),
     "view-order": (el) => viewOrder(el.dataset.id),
