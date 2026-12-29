@@ -261,6 +261,8 @@
       <label>Category<select name="category">${options(state.data.categories, p.category)}</select></label>
       <label>Price (KES)<input type="number" name="price" min="0" value="${p.price ?? ""}" required></label>
       <label>Stock<input type="number" name="stock" min="0" step="1" value="${p.stock}" required></label>
+      <label>Was price (optional, shows as an offer)<input type="number" name="oldPrice" min="0" value="${p.oldPrice || ""}"></label>
+      <label>Badge<select name="badge">${["", "New", "Hot"].map((b) => `<option value="${b}" ${b === (p.badge || "") ? "selected" : ""}>${b || "None"}</option>`).join("")}</select></label>
       <label class="full">Description<textarea name="description" required maxlength="1200">${esc(p.description)}</textarea></label>
       <label class="full">Specifications, one per line, as “Name: value”<textarea name="specs" placeholder="Processor: Intel Core i5&#10;Memory: 16 GB">${esc(Object.entries(p.specs).map(([k, v]) => `${k}: ${v}`).join("\n"))}</textarea></label>
       <div class="full"><label>Photos (up to 12; the first is the cover)<input type="file" accept="image/jpeg,image/png,image/webp" multiple data-upload="product"></label><div class="thumbs" id="thumbs"></div></div>
