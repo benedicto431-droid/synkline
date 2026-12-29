@@ -14,6 +14,9 @@ from markupsafe import Markup, escape
 from admin_routes import get_site
 
 
+BUDGET_PAGES = (30000, 50000, 100000)
+
+
 def slugify(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
 
@@ -90,6 +93,14 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
             guides = db.execute("SELECT * FROM guides WHERE published=1 ORDER BY id").fetchall()
         return site, products, brands, [c["name"] for c in cats], guides
 
+    def faqs(site: dict) -> list[tuple[str, str]]:
+        return [
+            ("Do I need an account to order a laptop?", "No. Add a laptop to your cart and check out as a guest."),
+            ("How can I pay?", "With M-Pesa where it is enabled at checkout, or by offline payment arranged with us."),
+            ("How do I choose the right laptop?", "Start with what you will use it for, set a budget, then compare processor, memory and storage."),
+            ("Where are you and how do I reach you?", f"We are in {site['location']}. Call {site['phone']}, email {site['email']} or message us on WhatsApp."),
+        ]
+
     def shell(status: int = 200, **page: Any):
         site, products, brands, categories, guides = data()
         page.setdefault("robots", "index,follow")
@@ -97,15 +108,40 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
         page.setdefault("products", [])
         return render_template(
             "storefront.html", site=site, page=page, base_url=base_url(), brands=brands, guides=guides,
-            categories=categories, slugify=slugify, version=asset_version(),
+            categories=categories, slugify=slugify, version=asset_version(), budgets=BUDGET_PAGES,
+            faqs=faqs(site),
             google_verification=os.environ.get("GOOGLE_SITE_VERIFICATION", "")), status
 
     @bp.get("/")
     def home():
         site, products, *_ = data()
-        return shell(title=f"Laptops for Sale in Kenya | {site['storeName']}", description=site["metaDescription"],
-                     path="/", heading="Laptops for sale in Kenya", intro=site["footerText"],
-                     products=products, schema=[business_schema(site)])
+        questions = {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faqs(site)]}
+        return shell(title=f"Laptops for Sale in Kenya | Online Laptop Shop – {site['storeName']}",
+                     description=site["metaDescription"], path="/", heading="Laptops for sale in Kenya",
+                     intro=site["footerText"], products=products, schema=[business_schema(site), questions])
+
+    @bp.get("/laptops")
+    def all_laptops():
+        site, products, *_ = data()
+        title = "All Laptops for Sale in Kenya"
+        return shell(title=f"{title} – Prices & Specs | {site['storeName']}",
+                     description=f"Every laptop at {site['storeName']} with its price in Kenya shillings and specifications.",
+                     path="/laptops", heading=title, intro="Compare prices and specifications, then order online.",
+                     products=products, schema=[crumbs((title, "/laptops"))])
+
+    def under(amount: int):
+        site, products, *_ = data()
+        items = sorted((p for p in products if p["price"] <= amount), key=lambda p: p["price"])
+        path, title = f"/laptops-under-{amount}", f"Laptops Under KES {amount:,} in Kenya"
+        intro = (f"{len(items)} laptop{'s' if len(items) != 1 else ''} priced at KES {amount:,} or less, "
+                 "cheapest first.") if items else f"We have no laptops under KES {amount:,} listed right now."
+        return shell(title=f"{title} | {site['storeName']}", description=f"{title}. {intro}"[:160], path=path,
+                     heading=title, intro=intro, products=items,
+                     robots="index,follow" if items else "noindex,follow", schema=[crumbs((title, path))])
+
+    for amount in BUDGET_PAGES:
+        bp.add_url_rule(f"/laptops-under-{amount}", f"under_{amount}", lambda amount=amount: under(amount))
 
     @bp.get("/product/<product_id>")
     def product(product_id: str):
@@ -268,6 +304,8 @@ Under Kenya's Data Protection Act, 2019, you may ask to see, correct or delete y
         stocked_cats = {p["category"].lower() for p in products}
         paths = ["/", "/about", "/contact", "/privacy", "/guides"]
         paths += ["/terms"] if site["termsText"] else []
+        paths += ["/laptops"] if products else []
+        paths += [f"/laptops-under-{a}" for a in BUDGET_PAGES if any(p["price"] <= a for p in products)]
         paths += [f"/product/{p['id']}" for p in products]
         paths += [f"/brand/{b['slug']}" for b in brands if b["name"].lower() in stocked_brands]
         paths += [f"/category/{slugify(c)}" for c in categories if c.lower() in stocked_cats]
