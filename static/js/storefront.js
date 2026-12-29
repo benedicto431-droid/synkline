@@ -164,6 +164,8 @@
   // ============================================================
   const cartCount = () =>
     state.cart.reduce((s, i) => s + Number(i.quantity || 0), 0);
+  const cartTotal = () =>
+    state.cart.reduce((sum, i) => sum + (state.products.find((p) => p.id === i.productId)?.price || 0) * Number(i.quantity || 0), 0);
 
   function addToCart(pid, qty = 1) {
     const p = state.products.find((x) => x.id === pid);
@@ -325,7 +327,8 @@
       <div class="ppk-actions">
         <a class="ppk-action ppk-hide-sm" href="/guides">📚<span>Guides</span></a>
         <a class="ppk-action ppk-hide-sm" href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>Help</span></a>
-        <button class="ppk-action" id="open-cart-btn" aria-label="Open cart">🛒<span>Cart</span>${count > 0 ? `<b class="ppk-badge">${count}</b>` : ""}</button>
+        <button class="ppk-action" data-saved aria-label="Saved laptops">♡<span>Saved</span>${savedIds().length ? `<b class="ppk-badge">${savedIds().length}</b>` : ""}</button>
+        <button class="ppk-action" id="open-cart-btn" aria-label="Open cart">🛒<span>${count ? money(cartTotal()) : "Cart"}</span>${count > 0 ? `<b class="ppk-badge">${count}</b>` : ""}</button>
       </div>
     </div></div></header>${renderCompareTray()}`;
   }
@@ -353,14 +356,81 @@
   // ============================================================
   // BRAND TABS (replaces category nav)
   // ============================================================
+  const slug = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const ofBrand = (name) => state.products.filter((p) => p.brand.toLowerCase() === name.toLowerCase());
+
   function renderNav() {
     const active = state.activeBrand.toLowerCase();
-    return `<nav class="ppk-nav" aria-label="Brands"><div class="container">
+    return `<nav class="ppk-nav ppk-mainnav" aria-label="Brands and categories"><div class="container">
+      <details class="ppk-allcats"><summary>☰ All categories</summary><div class="ppk-allcats-panel">
+        <b>Laptop types</b>${state.categories.map((c) => `<a href="/category/${slug(c)}">${escapeHtml(c)} laptops</a>`).join("")}
+        <b>Brands</b>${state.brands.map((b) => `<a href="/brand/${escapeHtml(b.slug)}">${escapeHtml(b.name)}</a>`).join("")}
+        <b>Help</b><a href="/guides">Buying guides</a><a href="/contact">Contact us</a></div></details>
       <a href="/" data-nav="/" class="${!active ? "active" : ""}">All laptops</a>
       ${state.brands
-        .map((b) => `<a href="/brand/${escapeHtml(b.slug)}" data-brand="${escapeHtml(b.slug)}" class="${b.name.toLowerCase() === active ? "active" : ""}">${escapeHtml(b.name)}</a>`)
+        .map((b) => {
+          const items = ofBrand(b.name).slice(0, 5);
+          return `<span class="ppk-navitem"><a href="/brand/${escapeHtml(b.slug)}" data-brand="${escapeHtml(b.slug)}" class="${b.name.toLowerCase() === active ? "active" : ""}">${escapeHtml(b.name)}</a>${
+            items.length ? `<span class="ppk-sub">${items.map((p) => `<a href="/product/${escapeHtml(p.id)}" data-nav="/product/${escapeHtml(p.id)}">${escapeHtml(p.name)}</a>`).join("")}<a href="/brand/${escapeHtml(b.slug)}"><b>All ${escapeHtml(b.name)} laptops →</b></a></span>` : ""}</span>`;
+        })
         .join("")}
     </div></nav>`;
+  }
+
+  // ============================================================
+  // HOME PAGE BLOCKS: category tiles, themed rows, promo tiles
+  // ============================================================
+  const isFiltering = () => Boolean(state.search || state.category || state.budget || state.sort !== "featured");
+
+  function renderCategoryTiles() {
+    const tiles = state.categories.map((c) => {
+      const items = state.products.filter((p) => p.category.toLowerCase() === c.toLowerCase());
+      if (!items.length) return "";
+      return `<div class="ppk-tile"><img src="${escapeHtml(safeImage(items[0].images?.[0]))}" alt="" loading="lazy" /><div><h3>${escapeHtml(c)}</h3>${items
+        .slice(0, 4)
+        .map((p) => `<a href="/product/${escapeHtml(p.id)}" data-nav="/product/${escapeHtml(p.id)}">${escapeHtml(p.name)}</a>`)
+        .join("")}<a class="ppk-tile-more" href="/category/${slug(c)}">Shop more →</a></div></div>`;
+    }).join("");
+    return tiles ? `<section class="ppk-section"><div class="ppk-section-head"><h2>Shop by category</h2></div><div class="ppk-tiles">${tiles}</div></section>` : "";
+  }
+
+  function renderRow(title, items, href) {
+    if (!items.length) return "";
+    return `<section class="ppk-section ppk-row"><div class="ppk-section-head"><h2>${escapeHtml(title)}</h2><a class="ppk-section-link" href="${href || "#filterbar"}">View all →</a></div><div class="ppk-grid ppk-scroller">${items.slice(0, 8).map(renderProductCard).join("")}</div></section>`;
+  }
+
+  function renderPromos() {
+    return `<div class="ppk-promos">
+      <a class="ppk-promo" href="${escapeHtml(askLink("Hi, please help me choose a laptop."))}" target="_blank" rel="noopener"><small>NOT SURE?</small><strong>We'll help you choose</strong><span>Tell us your budget on WhatsApp →</span></a>
+      <a class="ppk-promo ppk-promo-alt" href="/guides"><small>BUYING GUIDES</small><strong>Know before you buy</strong><span>Specs explained simply →</span></a>
+    </div>`;
+  }
+
+  function renderHomeRows() {
+    const stocked = state.products.filter((p) => p.stock > 0);
+    const brandRows = state.brands
+      .map((b) => ({ b, items: stocked.filter((p) => p.brand.toLowerCase() === b.name.toLowerCase()) }))
+      .filter((r) => r.items.length >= 2)
+      .slice(0, 3);
+    return `${renderCategoryTiles()}${renderRow("Hot offers", stocked.filter((p) => p.oldPrice > p.price))}${renderRow("Just arrived", stocked.filter((p) => p.badge === "New"))}${renderRow("Top picks", stocked.filter((p) => p.featured || p.badge === "Hot"))}${renderPromos()}${renderRow("Pocket-friendly picks", stocked.filter((p) => p.price < 60000).sort((x, y) => x.price - y.price))}${brandRows
+      .map((r) => renderRow(`${r.b.name} laptops`, r.items, `/brand/${escapeHtml(r.b.slug)}`))
+      .join("")}`;
+  }
+
+  // ============================================================
+  // SAVED LAPTOPS (kept in the visitor's own browser)
+  // ============================================================
+  function savedIds() {
+    try {
+      const ids = JSON.parse(localStorage.getItem("synkline-saved") || "[]");
+      return Array.isArray(ids) ? ids.filter((id) => !state.products.length || state.products.some((p) => p.id === id)) : [];
+    } catch { return []; }
+  }
+  function toggleSaved(id) {
+    const ids = savedIds();
+    const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+    try { localStorage.setItem("synkline-saved", JSON.stringify(next)); } catch {}
+    render();
   }
 
   // ============================================================
@@ -468,20 +538,25 @@
     const st = p.stock <= 0 ? "Out of stock" : p.stock <= 3 ? `Only ${p.stock} left` : "In stock";
     const url = `/product/${escapeHtml(p.id)}`;
     const specs = ["Processor", "Memory", "Storage", "Screen"].map((k) => p.specs?.[k]).filter(Boolean);
+    const offer = p.oldPrice > p.price;
+    const tag = p.stock <= 0 ? "Sold out" : offer ? `-${Math.max(1, Math.round((1 - p.price / p.oldPrice) * 100))}%` : p.badge || (p.featured ? "★ Top pick" : "");
+    const saved = savedIds().includes(p.id);
     return `<article class="ppk-card">
       <div class="ppk-card-media">
-        <a href="${url}" data-nav="${url}"><img src="${escapeHtml(safeImage(p.images?.[0]))}" alt="${escapeHtml(p.name)}" loading="lazy" /></a>
-        ${p.featured ? `<span class="ppk-card-tag featured">★ Top pick</span>` : ""}
+        <a href="${url}" data-nav="${url}"><img src="${escapeHtml(safeImage(p.images?.[0]))}" alt="${escapeHtml(p.name)}" loading="lazy" />${p.images?.[1] ? `<img class="ppk-card-alt" src="${escapeHtml(safeImage(p.images[1]))}" alt="" loading="lazy" />` : ""}</a>
+        ${tag ? `<span class="ppk-card-tag featured ppk-tag-${p.stock <= 0 ? "out" : offer ? "offer" : "new"}">${escapeHtml(tag)}</span>` : ""}
+        <button class="ppk-heart ${saved ? "on" : ""}" data-save="${escapeHtml(p.id)}" aria-pressed="${saved}" aria-label="Save ${escapeHtml(p.name)}">${saved ? "♥" : "♡"}</button>
         <label class="ppk-card-compare"><input type="checkbox" data-compare-toggle="${escapeHtml(p.id)}" ${isComparing(p.id) ? "checked" : ""} />Compare</label>
       </div>
       <div class="ppk-card-body">
         <span class="ppk-card-brand">${escapeHtml(p.brand)}</span>
         <a class="ppk-card-title" href="${url}" data-nav="${url}">${escapeHtml(p.name)}</a>
         <div class="ppk-card-specs">${specs.map((v) => `<span>${escapeHtml(v)}</span>`).join("")}</div>
-        <span class="ppk-card-price">${money(p.price)}</span>
+        <span class="ppk-card-price">${money(p.price)}${offer ? ` <s>${money(p.oldPrice)}</s>` : ""}</span>
         <span class="ppk-card-stock ${sc}">${st}</span>
         <div class="ppk-card-buttons">
-          <button class="ppk-btn ppk-btn-primary" data-add="${escapeHtml(p.id)}" ${p.stock <= 0 ? "disabled" : ""}>Add to cart</button>
+          <button class="ppk-btn ppk-btn-primary" data-buy="${escapeHtml(p.id)}" ${p.stock <= 0 ? "disabled" : ""}>Buy now</button>
+          <button class="ppk-btn" data-add="${escapeHtml(p.id)}" aria-label="Add ${escapeHtml(p.name)} to cart" ${p.stock <= 0 ? "disabled" : ""}>🛒</button>
           <a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink(`Hi, I'm interested in the ${p.name} (${money(p.price)}).`))}" target="_blank" rel="noopener" aria-label="Ask about ${escapeHtml(p.name)} on WhatsApp">💬</a>
         </div>
       </div>
@@ -501,14 +576,15 @@
   // ============================================================
   function renderModal() {
     const root = document.querySelector("#modal-root");
-    const brand = state.brands.find((b) => b.slug === state.brandModal);
+    const savedView = state.brandModal === "__saved";
+    const brand = savedView ? { name: "Saved" } : state.brands.find((b) => b.slug === state.brandModal);
     document.body.classList.toggle("ppk-locked", Boolean(brand));
     if (!brand) {
       root.innerHTML = "";
       return;
     }
     const scroll = root.querySelector(".ppk-modal-body")?.scrollTop || 0;
-    const items = state.products.filter((p) => p.brand.toLowerCase() === brand.name.toLowerCase()).sort((a, b) => a.price - b.price);
+    const items = state.products.filter((p) => (savedView ? savedIds().includes(p.id) : p.brand.toLowerCase() === brand.name.toLowerCase())).sort((a, b) => a.price - b.price);
     const name = escapeHtml(brand.name);
     root.innerHTML = `<div class="ppk-modal-backdrop" data-close-modal></div>
       <div class="ppk-modal" role="dialog" aria-modal="true" aria-labelledby="brand-title">
@@ -517,7 +593,7 @@
         <div class="ppk-modal-body">${
           items.length
             ? `<div class="ppk-grid">${items.map(renderProductCard).join("")}</div>`
-            : `<div class="ppk-empty"><h3>Looking for a ${name}?</h3><p>Tell us your budget and what you'll use it for.</p><p class="ppk-empty-actions"><a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink(`Hi, do you have any ${brand.name} laptops?`))}" target="_blank" rel="noopener">💬 Ask about ${name}</a></p></div>`
+            : savedView ? `<div class="ppk-empty"><h3>Nothing saved yet</h3><p>Tap ♡ on a laptop to keep it here.</p></div>` : `<div class="ppk-empty"><h3>Looking for a ${name}?</h3><p>Tell us your budget and what you'll use it for.</p><p class="ppk-empty-actions"><a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink(`Hi, do you have any ${brand.name} laptops?`))}" target="_blank" rel="noopener">💬 Ask about ${name}</a></p></div>`
         }</div>
       </div>`;
     root.querySelector(".ppk-modal-body").scrollTop = scroll;
@@ -528,7 +604,7 @@
     history.pushState({ brand: slug }, "");
     renderModal();
     document.querySelector(".ppk-modal-close")?.focus();
-    trackVisit(`/brand/${slug}`);
+    if (slug !== "__saved") trackVisit(`/brand/${slug}`);
   }
   function closeBrand() {
     if (history.state?.brand) history.back(); // the popstate handler closes it
@@ -642,7 +718,7 @@
   }
 
   function renderOverlays() {
-    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">🏠<span>Home</span></a><button data-scroll="filterbar">🔎<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>WhatsApp</span></a><button id="open-cart-btn">🛒<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}`;
+    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">🏠<span>Home</span></a><button data-scroll="filterbar">🔎<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>WhatsApp</span></a><button id="open-cart-btn">🛒<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}<button class="ppk-top" data-top aria-label="Back to top">↑</button>`;
   }
 
   // Videos uploaded in the admin. With a product id, only that product's videos.
@@ -675,7 +751,7 @@
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${
       filtered
         ? `<div class="ppk-listing-head"><p class="ppk-crumbs"><a href="/" data-nav="/">Home</a> / ${escapeHtml(name)}</p><h1>${escapeHtml(name)} laptops in Kenya</h1></div>`
-        : `${renderHeroCarousel()}${renderFeatures()}`
+        : `${renderHeroCarousel()}${renderFeatures()}<div id="home-extras" ${isFiltering() ? "hidden" : ""}>${renderHomeRows()}</div>`
     }${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}${filtered ? "" : `${renderVideos()}${renderFaq()}${renderAbout()}`}</main>`;
   }
 
@@ -1248,6 +1324,31 @@
       closeBrand();
       return;
     }
+    document.querySelectorAll(".ppk-allcats[open]").forEach((d) => { if (!d.contains(e.target)) d.open = false; });
+    const save = e.target.closest("[data-save]");
+    if (save) {
+      toggleSaved(save.dataset.save);
+      return;
+    }
+    if (e.target.closest("[data-saved]")) {
+      openBrand("__saved");
+      return;
+    }
+    const buy = e.target.closest("[data-buy]");
+    if (buy) {
+      const id = buy.dataset.buy;
+      if (!state.cart.some((i) => i.productId === id)) addToCart(id);
+      state.brandModal = "";
+      state.cartDrawerOpen = false;
+      history.replaceState({}, "");
+      renderModal();
+      navigate("/checkout");
+      return;
+    }
+    if (e.target.closest("[data-top]")) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
     const add = e.target.closest("[data-add]");
     if (add) {
       addToCart(add.dataset.add);
@@ -1506,6 +1607,8 @@
   function updateListing() {
     const bar = document.querySelector("#filterbar");
     const grid = document.querySelector("#products");
+    const extras = document.querySelector("#home-extras");
+    if (extras) extras.hidden = isFiltering();
     if (bar) bar.outerHTML = renderFilterbar();
     if (grid) grid.outerHTML = renderProductGrid(state.filteredProducts, state.gridTitle);
   }
@@ -1775,3 +1878,6 @@
   // ============================================================
   loadInitial();
 })();
+
+// Show the back-to-top arrow only once the visitor has scrolled down.
+addEventListener("scroll", () => document.body.classList.toggle("ppk-scrolled", scrollY > 500), { passive: true });
