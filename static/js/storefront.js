@@ -273,6 +273,14 @@
     state.route = location.pathname;
     handleRoute();
   });
+  const ICONS = {
+    book: "M4 5a2 2 0 0 1 2-2h14v15H6a2 2 0 0 0-2 2zM4 20a2 2 0 0 0 2 2h14", chat: "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z",
+    heart: "M12 20s-8-4.6-8-10.5A4.5 4.5 0 0 1 12 7a4.5 4.5 0 0 1 8 2.5C20 15.400 12 20 12 20z", cart: "M3 4h2l2.4 11h10.2L20 7H6M9 20h.01M17 20h.01",
+    home: "M4 11 12 4l8 7v9H4z", filter: "M4 6h16M7 12h10M10 18h4", menu: "M4 7h16M4 12h16M4 17h16",
+    truck: "M3 6h11v10H3zM14 9h4l3 4v3h-7M7 19h.01M17 19h.01", shield: "M12 3 4 6v6c0 5 3.400 7.800 8 9 4.600-1.200 8-4 8-9V6z", card: "M3 6h18v12H3zM3 10h18",
+  };
+  const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
+  const EMOJI = { "🚚": "truck", "🛡️": "shield", "💬": "chat", "💳": "card" };
   const slugify = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
   // /brand/hp and /category/creator show the store already filtered.
@@ -280,6 +288,8 @@
     const [, kind, slug] = state.route.split("/");
     state.activeBrand = kind === "brand" ? state.brands.find((b) => b.slug === slug)?.name || "" : "";
     state.category = kind === "category" ? state.categories.find((c) => slugify(c) === slug) || "" : "";
+    // /laptops-under-30000 and friends
+    state.maxPrice = Number(state.route.match(/^\/laptops-under-(\d+)$/)?.[1] || 0);
     applyFilters();
   }
 
@@ -325,10 +335,10 @@
       <a class="ppk-logo" href="/" data-nav="/">${site().logoUrl ? `<img src="${escapeHtml(safeImage(site().logoUrl))}" alt="${escapeHtml(site().storeName)}" />` : `<img src="/static/images/laptop1.jpg" alt="${escapeHtml(site().storeName)}" onerror="this.style.display='none';this.nextElementSibling.style.display='contents'" /><span style="display:none"><i class="ppk-logo-mark">💻</i>${escapeHtml(site().storeName)}</span>`}</a>
       <form class="ppk-search" id="search-form" role="search"><input type="search" id="search-input" aria-label="Search laptops" placeholder="Search e.g. HP i5 16GB" value="${escapeHtml(state.search)}" /><button type="submit"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg><span>Search</span></button></form>
       <div class="ppk-actions">
-        <a class="ppk-action ppk-hide-sm" href="/guides">📚<span>Guides</span></a>
-        <a class="ppk-action ppk-hide-sm" href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>Help</span></a>
-        <button class="ppk-action" data-saved aria-label="Saved laptops">♡<span>Saved</span>${savedIds().length ? `<b class="ppk-badge">${savedIds().length}</b>` : ""}</button>
-        <button class="ppk-action" id="open-cart-btn" aria-label="Open cart">🛒<span>${count ? money(cartTotal()) : "Cart"}</span>${count > 0 ? `<b class="ppk-badge">${count}</b>` : ""}</button>
+        <a class="ppk-action ppk-hide-sm" href="/guides">${icon("book")}<span>Guides</span></a>
+        <a class="ppk-action ppk-hide-sm" href="${escapeHtml(waLink())}" target="_blank" rel="noopener">${icon("chat")}<span>Help</span></a>
+        <button class="ppk-action" data-saved aria-label="Saved laptops">${icon("heart")}<span>Saved</span>${savedIds().length ? `<b class="ppk-badge">${savedIds().length}</b>` : ""}</button>
+        <button class="ppk-action" id="open-cart-btn" aria-label="Open cart">${icon("cart")}<span>${count ? money(cartTotal()) : "Cart"}</span>${count > 0 ? `<b class="ppk-badge">${count}</b>` : ""}</button>
       </div>
     </div></div></header>${renderCompareTray()}`;
   }
@@ -362,7 +372,7 @@
   function renderNav() {
     const active = state.activeBrand.toLowerCase();
     return `<nav class="ppk-nav ppk-mainnav" aria-label="Brands and categories"><div class="container">
-      <details class="ppk-allcats"><summary>☰ All categories</summary><div class="ppk-allcats-panel">
+      <details class="ppk-allcats"><summary>${icon("menu")} All categories</summary><div class="ppk-allcats-panel">
         <b>Laptop types</b>${state.categories.map((c) => `<a href="/category/${slug(c)}">${escapeHtml(c)} laptops</a>`).join("")}
         <b>Brands</b>${state.brands.map((b) => `<a href="/brand/${escapeHtml(b.slug)}">${escapeHtml(b.name)}</a>`).join("")}
         <b>Help</b><a href="/guides">Buying guides</a><a href="/contact">Contact us</a></div></details>
@@ -386,35 +396,24 @@
     const tiles = state.categories.map((c) => {
       const items = state.products.filter((p) => p.category.toLowerCase() === c.toLowerCase());
       if (!items.length) return "";
-      return `<div class="ppk-tile"><img src="${escapeHtml(safeImage(items[0].images?.[0]))}" alt="" loading="lazy" /><div><h3>${escapeHtml(c)}</h3>${items
-        .slice(0, 4)
-        .map((p) => `<a href="/product/${escapeHtml(p.id)}" data-nav="/product/${escapeHtml(p.id)}">${escapeHtml(p.name)}</a>`)
-        .join("")}<a class="ppk-tile-more" href="/category/${slug(c)}">Shop more →</a></div></div>`;
+      return `<a class="ppk-tile" href="/category/${slug(c)}"><img src="${escapeHtml(safeImage(items[0].images?.[0]))}" alt="" loading="lazy" /><div><h3>${escapeHtml(c)} laptops</h3><span>${items.length} to choose from</span></div></a>`;
     }).join("");
     return tiles ? `<section class="ppk-section"><div class="ppk-section-head"><h2>Shop by category</h2></div><div class="ppk-tiles">${tiles}</div></section>` : "";
   }
 
-  function renderRow(title, items, href) {
-    if (!items.length) return "";
-    return `<section class="ppk-section ppk-row"><div class="ppk-section-head"><h2>${escapeHtml(title)}</h2><a class="ppk-section-link" href="${href || "#filterbar"}">View all →</a></div><div class="ppk-grid ppk-scroller">${items.slice(0, 8).map(renderProductCard).join("")}</div></section>`;
+  // A highlight row only appears when it has enough laptops to look right.
+  function renderRow(title, items) {
+    if (items.length < 4) return "";
+    return `<section class="ppk-section ppk-row"><div class="ppk-section-head"><h2>${escapeHtml(title)}</h2></div><div class="ppk-grid ppk-scroller">${items.slice(0, 8).map(renderProductCard).join("")}</div></section>`;
   }
 
   function renderPromos() {
-    return `<div class="ppk-promos">
-      <a class="ppk-promo" href="${escapeHtml(askLink("Hi, please help me choose a laptop."))}" target="_blank" rel="noopener"><small>NOT SURE?</small><strong>We'll help you choose</strong><span>Tell us your budget on WhatsApp →</span></a>
-      <a class="ppk-promo ppk-promo-alt" href="/guides"><small>BUYING GUIDES</small><strong>Know before you buy</strong><span>Specs explained simply →</span></a>
-    </div>`;
+    return `<div class="ppk-promos"><div class="ppk-promo"><div><strong>Not sure which laptop to buy?</strong><small>Tell us your budget and what you'll use it for.</small></div><a class="ppk-btn ppk-btn-primary" href="${escapeHtml(askLink("Hi, please help me choose a laptop."))}" target="_blank" rel="noopener">${icon("chat")} Ask on WhatsApp</a></div></div>`;
   }
 
   function renderHomeRows() {
     const stocked = state.products.filter((p) => p.stock > 0);
-    const brandRows = state.brands
-      .map((b) => ({ b, items: stocked.filter((p) => p.brand.toLowerCase() === b.name.toLowerCase()) }))
-      .filter((r) => r.items.length >= 2)
-      .slice(0, 3);
-    return `${renderCategoryTiles()}${renderRow("Hot offers", stocked.filter((p) => p.oldPrice > p.price))}${renderRow("Just arrived", stocked.filter((p) => p.badge === "New"))}${renderRow("Top picks", stocked.filter((p) => p.featured || p.badge === "Hot"))}${renderPromos()}${renderRow("Pocket-friendly picks", stocked.filter((p) => p.price < 60000).sort((x, y) => x.price - y.price))}${brandRows
-      .map((r) => renderRow(`${r.b.name} laptops`, r.items, `/brand/${escapeHtml(r.b.slug)}`))
-      .join("")}`;
+    return `${renderCategoryTiles()}${renderRow("Offers", stocked.filter((p) => p.oldPrice > p.price))}${renderRow("Just arrived", stocked.filter((p) => p.badge === "New"))}`;
   }
 
   // ============================================================
@@ -499,7 +498,7 @@
     return `<section class="ppk-features">${items
       .map(
         (i) => `<div class="ppk-feature">
-          <div class="ppk-feature-icon">${escapeHtml(i.icon)}</div>
+          <div class="ppk-feature-icon">${EMOJI[i.icon] ? icon(EMOJI[i.icon]) : escapeHtml(i.icon)}</div>
           <div><h3>${escapeHtml(i.title)}</h3><p>${escapeHtml(i.text)}</p></div>
         </div>`
       )
@@ -556,8 +555,8 @@
         <span class="ppk-card-stock ${sc}">${st}</span>
         <div class="ppk-card-buttons">
           <button class="ppk-btn ppk-btn-primary" data-buy="${escapeHtml(p.id)}" ${p.stock <= 0 ? "disabled" : ""}>Buy now</button>
-          <button class="ppk-btn" data-add="${escapeHtml(p.id)}" aria-label="Add ${escapeHtml(p.name)} to cart" ${p.stock <= 0 ? "disabled" : ""}>🛒</button>
-          <a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink(`Hi, I'm interested in the ${p.name} (${money(p.price)}).`))}" target="_blank" rel="noopener" aria-label="Ask about ${escapeHtml(p.name)} on WhatsApp">💬</a>
+          <button class="ppk-btn" data-add="${escapeHtml(p.id)}" aria-label="Add ${escapeHtml(p.name)} to cart" ${p.stock <= 0 ? "disabled" : ""}>${icon("cart")}</button>
+          <a class="ppk-btn ppk-btn-wa" href="${escapeHtml(askLink(`Hi, I'm interested in the ${p.name} (${money(p.price)}).`))}" target="_blank" rel="noopener" aria-label="Ask about ${escapeHtml(p.name)} on WhatsApp">${icon("chat")}</a>
         </div>
       </div>
     </article>`;
@@ -718,7 +717,7 @@
   }
 
   function renderOverlays() {
-    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">🏠<span>Home</span></a><button data-scroll="filterbar">🔎<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">💬<span>WhatsApp</span></a><button id="open-cart-btn">🛒<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}<button class="ppk-top" data-top aria-label="Back to top">↑</button>`;
+    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">${icon("home")}<span>Home</span></a><button data-scroll="filterbar">${icon("filter")}<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">${icon("chat")}<span>WhatsApp</span></a><button id="open-cart-btn">${icon("cart")}<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}<button class="ppk-top" data-top aria-label="Back to top">↑</button>`;
   }
 
   // Videos uploaded in the admin. With a product id, only that product's videos.
@@ -735,24 +734,15 @@
     return `<section class="ppk-section ppk-panel"><h2>${escapeHtml(site().aboutTitle || "About us")}</h2><p class="ppk-about">${escapeHtml(site().aboutText)}</p></section>`;
   }
 
-  function renderFaq() {
-    const faqs = [
-      ["Do I need an account to order?", "No. Add a laptop to your cart and check out as a guest."],
-      ["How can I pay?", state.settings.mpesaEnabled ? "With M-Pesa at checkout, or by offline payment." : "Choose offline payment at checkout and we'll contact you."],
-      ["How do I choose the right laptop?", "Filter by type and budget, tick Compare on up to four laptops, or message us on WhatsApp."],
-    ];
-    return `<section class="ppk-section"><div class="ppk-section-head"><h2>Common questions</h2><a class="ppk-section-link" href="/guides">Read our buying guides →</a></div><div class="ppk-faq">${faqs.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div></section>`;
-  }
-
   function renderHome() {
     const [, kind] = state.route.split("/");
     const name = state.activeBrand || state.category;
-    const filtered = kind === "brand" || kind === "category";
+    const filtered = kind === "brand" || kind === "category" || Boolean(state.maxPrice);
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${
       filtered
-        ? `<div class="ppk-listing-head"><p class="ppk-crumbs"><a href="/" data-nav="/">Home</a> / ${escapeHtml(name)}</p><h1>${escapeHtml(name)} laptops in Kenya</h1></div>`
+        ? `<div class="ppk-listing-head"><p class="ppk-crumbs"><a href="/" data-nav="/">Home</a> / ${escapeHtml(name || "Budget")}</p><h1>${state.maxPrice ? `Laptops under ${money(state.maxPrice)} in Kenya` : `${escapeHtml(name)} laptops in Kenya`}</h1></div>`
         : `${renderHeroCarousel()}${renderFeatures()}<div id="home-extras" ${isFiltering() ? "hidden" : ""}>${renderHomeRows()}</div>`
-    }${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}${filtered ? "" : `${renderVideos()}${renderFaq()}${renderAbout()}`}</main>`;
+    }${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}${filtered ? "" : `${renderPromos()}${renderVideos()}${renderAbout()}`}</main>`;
   }
 
   // ============================================================
@@ -795,7 +785,7 @@
                         i === state.galleryIndex ? "active" : ""
                       }" data-gallery-index="${i}" aria-label="View image ${
                         i + 1
-                      }"><img src="${escapeHtml(img)}" alt="" /></button>`
+                      }"><img src="${escapeHtml(img)}" alt="" onerror="this.parentNode.hidden=true" /></button>`
                   )
                   .join("")}</div>`
               : ""
@@ -840,10 +830,10 @@
             )}" ${isComparing(p.id) ? "checked" : ""} />Add to compare</label>
           </div>
           <div class="ppk-service-points">
-            <span>🚚 Free delivery</span>
-            <span>🛡️ Genuine warranty</span>
-            <span>💬 Chat support</span>
-            <span>💳 M-Pesa or offline</span>
+            <span>${icon("truck")} Free delivery</span>
+            <span>${icon("shield")} Genuine warranty</span>
+            <span>${icon("chat")} Chat support</span>
+            <span>${icon("card")} M-Pesa or offline</span>
           </div>
           ${renderAssistant()}
         </div>
@@ -1148,9 +1138,12 @@
       app.innerHTML = renderHome();
       const name = state.activeBrand || state.category;
       if (name) title = `${name} Laptops in Kenya | ${site().storeName}`;
+      if (state.maxPrice) title = `Laptops under ${money(state.maxPrice)} in Kenya | ${site().storeName}`;
       startHeroTimer();
     }
     document.title = title;
+    const written = document.querySelector("#seo-content");
+    if (written) written.hidden = state.route !== "/";
     document.querySelector("#footer-root").innerHTML = renderFooter() + renderOverlays();
     renderModal();
     showAd();
@@ -1244,7 +1237,7 @@
         words.every((w) => h.includes(w) || tight.includes(w)) &&
         (!c || (p.category || "").toLowerCase() === c) &&
         (!b || (p.brand || "").toLowerCase() === b) &&
-        p.price >= min && (max === Infinity || p.price < max)
+        p.price >= min && (max === Infinity || p.price < max) && (!state.maxPrice || p.price <= state.maxPrice)
       );
     });
     if (state.sort !== "featured") state.filteredProducts.sort((x, y) => (state.sort === "low" ? x.price - y.price : y.price - x.price));
