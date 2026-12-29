@@ -1,17 +1,33 @@
-// Records visits to the server-rendered pages (guides, about, contact and so on).
-(() => {
-  try {
-    let id = localStorage.getItem("synkline-visitor");
-    if (!id || id.length < 16) {
-      id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/-/g, "");
-      localStorage.setItem("synkline-visitor", id);
-    }
-    const send = (kind) => fetch("/api/track", {
-      method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ visitorId: id, path: location.pathname, kind, referrer: document.referrer,
-        screen: `${screen.width}x${screen.height}`, language: navigator.language }),
-    }).catch(() => {});
-    send("view");
-    document.addEventListener("click", (e) => { if (e.target.closest('a[href*="wa.me"]')) send("whatsapp"); });
-  } catch {}
+(function () {
+  var key = Math.random().toString(36).slice(2, 14);
+  var path = location.pathname.indexOf('/reset') === 0 ? '/reset-password' : location.pathname + (location.pathname === '/products' ? location.search : '');
+  function send(kind, extra) {
+    var body = JSON.stringify(Object.assign({ kind: kind, path: path, key: key }, extra));
+    return fetch('/api/track', { method: 'POST', body: body, keepalive: true }).catch(function () {});
+  }
+  send('view');
+  var since = Date.now();
+  function flush() {
+    var s = Math.round((Date.now() - since) / 1000);
+    since = Date.now();
+    if (s > 0) send('time', { seconds: Math.min(s, 60) });
+  }
+  setInterval(function () { if (!document.hidden) flush(); }, 15000);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flush(); else since = Date.now(); });
+  window.addEventListener('error', function (e) { send('problem', { detail: 'Script error: ' + e.message }); });
+  window.addEventListener('unhandledrejection', function (e) { send('problem', { detail: 'Script error: ' + e.reason }); });
+  if (typeof saveCart === 'function') {
+    var original = saveCart;
+    window.saveCart = function (cart) {
+      var before = {};
+      try { JSON.parse(localStorage.getItem(CART_KEY) || '[]').forEach(function (i) { before[i.id] = i; }); } catch (e) {}
+      cart.forEach(function (i) {
+        var had = before[i.id] ? before[i.id].quantity : 0;
+        if (i.quantity !== had) send('cart', { detail: i.name + ': ' + had + ' → ' + i.quantity });
+        delete before[i.id];
+      });
+      Object.keys(before).forEach(function (id) { send('cart', { detail: 'Removed ' + before[id].name }); });
+      original(cart);
+    };
+  }
 })();
