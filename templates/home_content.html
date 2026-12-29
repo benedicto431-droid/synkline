@@ -1,0 +1,44 @@
+{# Helpful reading under the shop on the home page. Visitors and search engines see the same words. #}
+<section id="seo-content" class="container ppk-seo"{% if page.path != "/" %} hidden{% endif %}>
+  <div class="ppk-prose">
+    <h2>Buying a laptop in Kenya</h2>
+    <p>{{ site.storeName }} is an online laptop shop in {{ site.location }}. Each listing shows the price in Kenya shillings, the specifications and whether it is in stock. You can filter by budget, compare up to four laptops side by side, and order without creating an account.</p>
+    <p>The right laptop depends on what you will do with it. Use the table below as a starting point, then read the specifications of the exact model before you pay.</p>
+
+    <h2>Which laptop suits your work?</h2>
+    <table>
+      <tr><th>What you do</th><th>Processor</th><th>Memory</th><th>Storage</th></tr>
+      <tr><td>School work, browsing, documents, video calls</td><td>Core i3 or Ryzen 3 and up</td><td>8 GB</td><td>256 GB SSD</td></tr>
+      <tr><td>Office and business, many tabs and spreadsheets</td><td>Core i5 or Ryzen 5</td><td>8 to 16 GB</td><td>256 to 512 GB SSD</td></tr>
+      <tr><td>Programming and data work</td><td>Core i5 or i7, Ryzen 5 or 7</td><td>16 GB or more</td><td>512 GB SSD</td></tr>
+      <tr><td>Video, design and gaming</td><td>Core i7 or Ryzen 7, plus suitable graphics</td><td>16 to 32 GB</td><td>512 GB SSD or more</td></tr>
+    </table>
+
+    <h2>Laptops by budget</h2>
+    <div class="ppk-links">
+      {% for amount in budgets %}<a class="ppk-chip" href="/laptops-under-{{ amount }}">Laptops under KES {{ "{:,}".format(amount) }}</a>{% endfor %}
+      <a class="ppk-chip" href="/laptops">All laptops for sale</a>
+    </div>
+
+    <h2>Popular brands and types</h2>
+    <div class="ppk-links">
+      {% for b in brands %}<a class="ppk-chip" href="/brand/{{ b.slug }}">{{ b.name }} laptops</a>{% endfor %}
+      {% for c in categories %}<a class="ppk-chip" href="/category/{{ slugify(c) }}">{{ c }} laptops</a>{% endfor %}
+    </div>
+
+    <h2>Before you pay: five checks</h2>
+    <h3>1. Is it new, refurbished or used?</h3><p>Ask the seller and get the answer in writing on your receipt.</p>
+    <h3>2. Do the specifications match?</h3><p>On Windows, open Settings, then System, then About to see the processor and memory.</p>
+    <h3>3. Is the screen clean and even?</h3><p>Look at plain white and plain black backgrounds for marks, lines or bright patches.</p>
+    <h3>4. Does everything work?</h3><p>Try the keyboard, touchpad, ports, Wi-Fi, camera, speakers and charger.</p>
+    <h3>5. What does the warranty cover?</h3><p>Ask how long it lasts, what is excluded and where to take the laptop if something fails.</p>
+
+    <h2>Laptop buying guides</h2>
+    <div class="ppk-guides">
+      {% for g in guides[:8] %}<a class="ppk-guide" href="/guides/{{ g.slug }}"><h3>{{ g.title }}</h3><p>{{ g.summary }}</p><span>Read guide →</span></a>{% endfor %}
+    </div>
+
+    <h2>Common questions</h2>
+    <div class="ppk-faq">{% for q, a in faqs %}<details><summary>{{ q }}</summary><p>{{ a }}</p></details>{% endfor %}</div>
+  </div>
+</section>
