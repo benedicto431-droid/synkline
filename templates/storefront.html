@@ -60,6 +60,7 @@
         <p><a href="/about">About</a> · <a href="/contact">Contact</a> · <a href="/privacy">Privacy</a></p>
       </main>
     </div>
+    {% include "home_content.html" %}
     {% if site.adsenseClient and site.adsenseSlot and "noindex" not in page.robots %}
     <div class="container ppk-ad" id="ad-slot" hidden><small>Advertisement</small><ins class="adsbygoogle" style="display:block" data-ad-client="{{ site.adsenseClient }}" data-ad-slot="{{ site.adsenseSlot }}" data-ad-format="auto" data-full-width-responsive="true"></ins></div>
     {% endif %}
