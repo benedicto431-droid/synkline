@@ -191,6 +191,10 @@ def initialize_database() -> None:
             )
             """
         )
+        have = {row["name"] for row in db.execute("PRAGMA table_info(products)").fetchall()}
+        for column, kind in (("old_price", "REAL NOT NULL DEFAULT 0"), ("badge", "TEXT NOT NULL DEFAULT ''")):
+            if column not in have:
+                db.execute(f"ALTER TABLE products ADD COLUMN {column} {kind}")
         db.execute(
             """
             CREATE TABLE IF NOT EXISTS orders (
@@ -306,6 +310,8 @@ def _product_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "specs": json.loads(row["specs_json"]),
         "stock": row["stock"],
         "featured": bool(row["featured"]),
+        "oldPrice": row["old_price"],
+        "badge": row["badge"],
     }
 
 
@@ -323,8 +329,8 @@ def _insert_product(db: sqlite3.Connection, product: dict[str, Any]) -> None:
     db.execute(
         """
         INSERT INTO products
-        (id, name, brand, category, price, description, images_json, specs_json, stock, featured)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, name, brand, category, price, description, images_json, specs_json, stock, featured, old_price, badge)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             product["id"],
@@ -337,6 +343,8 @@ def _insert_product(db: sqlite3.Connection, product: dict[str, Any]) -> None:
             json.dumps(product["specs"]),
             product["stock"],
             int(product["featured"]),
+            product.get("oldPrice", 0),
+            product.get("badge", ""),
         ),
     )
 
@@ -451,6 +459,15 @@ def _validate_product_payload(payload: Any) -> tuple[dict[str, Any] | None, str 
         stock = int(payload["stock"])
     except (TypeError, ValueError):
         return None, "Price and stock must be valid numbers."
+    try:
+        old_price = float(payload.get("oldPrice") or 0)
+    except (TypeError, ValueError):
+        return None, "The old price must be a number."
+    badge = str(payload.get("badge") or "")
+    if badge not in ("", "New", "Hot"):
+        return None, "Unknown badge."
+    if old_price and old_price <= price:
+        return None, "The old price must be higher than the selling price, or left empty."
     if price < 0 or stock < 0:
         return None, "Price and stock cannot be negative."
     images = payload["images"]
@@ -481,6 +498,8 @@ def _validate_product_payload(payload: Any) -> tuple[dict[str, Any] | None, str 
         "specs": {str(key)[:60]: str(value)[:160] for key, value in specs.items()},
         "stock": stock,
         "featured": bool(payload["featured"]),
+        "oldPrice": old_price,
+        "badge": badge,
     }
     if not clean["name"] or not clean["brand"]:
         return None, "Product name and brand are required."
@@ -1574,7 +1593,7 @@ def admin_update_product(product_id: str) -> Any:
         db.execute(
             """
             UPDATE products SET name=?, brand=?, category=?, price=?, description=?,
-              images_json=?, specs_json=?, stock=?, featured=? WHERE id=?
+              images_json=?, specs_json=?, stock=?, featured=?, old_price=?, badge=? WHERE id=?
             """,
             (
                 product["name"],
@@ -1586,6 +1605,8 @@ def admin_update_product(product_id: str) -> Any:
                 json.dumps(product["specs"]),
                 product["stock"],
                 int(product["featured"]),
+                product["oldPrice"],
+                product["badge"],
                 product_id,
             ),
         )
