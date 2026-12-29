@@ -4,6 +4,7 @@ import io
 import base64
 from flask import send_file
 from markupsafe import escape
+import gzip
 import hashlib
 import hmac
 import json
@@ -24,7 +25,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
 from werkzeug.utils import secure_filename
 
-from guides_seed import SEED_GUIDES
+from guides_seed import MORE_GUIDES, SEED_GUIDES
 from seo import create_seo_blueprint
 from visitors import create_visitor_blueprint, init_visitor_columns
 from admin_routes import (
@@ -294,6 +295,12 @@ def initialize_database() -> None:
                 db.execute("INSERT OR IGNORE INTO guides (slug,title,summary,body,published,updated_at) "
                            "VALUES (?,?,?,?,1,?)", (slug, title, summary, body, stamp))
             db.execute("INSERT INTO store_settings (key, value) VALUES ('design2', '1')")
+        if db.execute("SELECT 1 FROM store_settings WHERE key = 'guides2'").fetchone() is None:
+            stamp = datetime.now(timezone.utc).isoformat()
+            for slug, title, summary, body in MORE_GUIDES:
+                db.execute("INSERT OR IGNORE INTO guides (slug,title,summary,body,published,updated_at) "
+                           "VALUES (?,?,?,?,1,?)", (slug, title, summary, body, stamp))
+            db.execute("INSERT INTO store_settings (key, value) VALUES ('guides2', '1')")
         if os.environ.get("RESET_ADMIN_PASSWORD") == "1":
             db.execute("DELETE FROM store_settings WHERE key = 'adminPasswordHash'")
 
@@ -1729,6 +1736,29 @@ def log_customer_problems(response: Any) -> Any:
             kind = "payment" if path.startswith("/api/payments") else "checkout" if money else "server"
             record_problem(get_db, kind, (body or {}).get("error") or f"Error {response.status_code}",
                            path, f"HTTP {response.status_code}")
+    return response
+
+
+@app.after_request
+def speed_and_safety(response: Any) -> Any:
+    """Compress text, let browsers keep versioned files, and set safe defaults."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    if request.path.startswith("/static/") and request.args.get("v") and response.status_code == 200:
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    kind = response.mimetype or ""
+    if (response.status_code == 200 and "gzip" in request.headers.get("Accept-Encoding", "")
+            and (kind.startswith("text/") or kind in ("application/json", "application/javascript", "application/xml"))
+            and "Content-Encoding" not in response.headers and "Content-Range" not in response.headers
+            and (response.content_length or 0) < 3_000_000):
+        response.direct_passthrough = False
+        data = response.get_data()
+        if len(data) > 1000:
+            response.set_data(gzip.compress(data, 6))
+            response.headers["Content-Encoding"] = "gzip"
+            response.headers.add("Vary", "Accept-Encoding")
+            response.headers.pop("ETag", None)
     return response
 
 
