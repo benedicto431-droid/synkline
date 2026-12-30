@@ -95,7 +95,7 @@
     search: "",
     category: "",
     activeBrand: "",
-    gridTitle: "This Week's Best-sellers",
+    gridTitle: "Laptops for sale",
     cart: loadCart(),
     compare: loadCompare(),
     settings: { accentColor: "#0b7a55", mpesaEnabled: false, offlinePaymentEnabled: true },
@@ -398,7 +398,7 @@
       if (!items.length) return "";
       return `<a class="ppk-tile" href="/category/${slug(c)}"><img src="${escapeHtml(safeImage(items[0].images?.[0]))}" alt="" loading="lazy" /><div><h3>${escapeHtml(c)} laptops</h3><span>${items.length} to choose from</span></div></a>`;
     }).join("");
-    return tiles ? `<section class="ppk-section"><div class="ppk-section-head"><h2>Shop by category</h2></div><div class="ppk-tiles">${tiles}</div></section>` : "";
+    return tiles ? `<section class="ppk-section"><div class="ppk-section-head"><h2>${escapeHtml(site().categoryTitle || "")}</h2></div><div class="ppk-tiles">${tiles}</div></section>` : "";
   }
 
   // A highlight row only appears when it has enough laptops to look right.
@@ -408,7 +408,10 @@
   }
 
   function renderPromos() {
-    return `<div class="ppk-promos"><div class="ppk-promo"><div><strong>Not sure which laptop to buy?</strong><small>Tell us your budget and what you'll use it for.</small></div><a class="ppk-btn ppk-btn-primary" href="${escapeHtml(askLink("Hi, please help me choose a laptop."))}" target="_blank" rel="noopener">${icon("chat")} Ask on WhatsApp</a></div></div>`;
+    const { promoTitle = "", promoText = "", promoButton = "" } = site();
+    if (!promoTitle && !promoText) return "";
+    const button = promoButton ? `<a class="ppk-btn ppk-btn-primary" href="${escapeHtml(askLink("Hi, please help me choose a laptop."))}" target="_blank" rel="noopener">${icon("chat")} ${escapeHtml(promoButton)}</a>` : "";
+    return `<div class="ppk-promos"><div class="ppk-promo"><div><strong>${escapeHtml(promoTitle)}</strong><small>${escapeHtml(promoText)}</small></div>${button}</div></div>`;
   }
 
   function renderHomeRows() {
@@ -712,8 +715,8 @@
 
   // Things that float above the page.
   function renderWeonline() {
-    if (state.onlineDismissed) return "";
-    return `<div class="ppk-weonline"><div class="ppk-weonline-bubble"><button class="ppk-weonline-close" data-close-online aria-label="Close">×</button><strong>We're Online! 🙋</strong>Do you need help buying?<a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">Chat with us →</a></div></div>`;
+    if (state.onlineDismissed || (!site().helpTitle && !site().helpText)) return "";
+    return `<div class="ppk-weonline"><div class="ppk-weonline-bubble"><button class="ppk-weonline-close" data-close-online aria-label="Close">×</button><strong>${escapeHtml(site().helpTitle || "")}</strong>${escapeHtml(site().helpText || "")}<a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">Chat with us →</a></div></div>`;
   }
 
   function renderOverlays() {
@@ -1122,7 +1125,7 @@
   // ============================================================
   function render() {
     stopHeroTimer();
-    let title = `Laptops for Sale in Kenya | ${site().storeName}`;
+    let title = (site().seoTitle || site().storeName || "").replaceAll("{store}", site().storeName).replaceAll("{location}", site().location);
     if (state.route === "/checkout") {
       app.innerHTML = renderCheckout();
       title = `Checkout | ${site().storeName}`;
@@ -1241,7 +1244,7 @@
       );
     });
     if (state.sort !== "featured") state.filteredProducts.sort((x, y) => (state.sort === "low" ? x.price - y.price : y.price - x.price));
-    state.gridTitle = words.length || c || b || state.budget ? "Matching laptops" : "Laptops for sale";
+    state.gridTitle = words.length || c || b || state.budget ? "Matching laptops" : (site().productsTitle || "Laptops for sale");
   }
 
   function applyAccentColor(color) {
