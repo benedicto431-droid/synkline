@@ -28,6 +28,33 @@ MAX_VIDEO_BYTES = 200 * 1024 * 1024
 ORDER_STATUSES = ("received", "processing", "shipped", "delivered", "cancelled")
 DEFAULT_CATEGORIES = ["Everyday", "Creator", "2-in-1", "Performance"]
 
+DEFAULT_PRIVACY = """This policy explains what {store} collects when you use this website.
+
+## What we collect
+- Order details you give us: name, email, phone number and delivery address.
+- Messages you send through the problem report form, and any contact you add.
+- Questions you type to the AI assistant.
+- Visit records: pages viewed, searches, items added to the cart and WhatsApp button clicks, with dates and times.
+- About your device: its type, operating system, browser, screen size, language, a shortened network (IP) address, the site that referred you and a random identifier. Visit records are deleted after 90 days as the site is used.
+- If you place an order, we can connect your visit records to that order.
+- Technical errors that happen while you use the site.
+
+## How we use it
+- To process, deliver and support your order.
+- To fix problems and improve the store.
+
+## Who receives it
+- Payment providers, to process M-Pesa payments (your phone number and the amount).
+- Our AI provider (Cohere), which receives the questions you ask the assistant.
+- Our hosting and email providers, which run the website.
+We do not sell your personal details.
+
+## Cookies and browser storage
+Your cart, comparison list and visitor identifier are saved in your browser. A sign-in cookie is used by the store administrator.
+
+## Your rights
+Under Kenya's Data Protection Act, 2019, you may ask to see, correct or delete your personal data. Contact us at {email} or {phone}."""
+
 DEFAULT_SITE: dict[str, Any] = {
     "storeName": "LaptopPlace Kenya",
     "tagline": "Shop Smart. Work Better.",
@@ -49,6 +76,29 @@ DEFAULT_SITE: dict[str, Any] = {
     "termsText": "",
     "adsenseClient": "",
     "adsenseSlot": "",
+    "seoTitle": "Laptops for Sale in Kenya | Online Laptop Shop – {store}",
+    "categoryTitle": "Shop by category",
+    "productsTitle": "Laptops for sale",
+    "promoTitle": "Not sure which laptop to buy?",
+    "promoText": "Tell us your budget and what you'll use it for.",
+    "promoButton": "Ask on WhatsApp",
+    "helpTitle": "We're Online! 🙋",
+    "helpText": "Do you need help buying?",
+    "introTitle": "Buying a laptop in Kenya",
+    "introText": "{store} is an online laptop shop in {location}. Each listing shows the price in Kenya shillings, the specifications and whether it is in stock. You can filter by budget, compare up to four laptops side by side, and order without creating an account.\n\nThe right laptop depends on what you will do with it. Use the table below as a starting point, then read the specifications of the exact model before you pay.",
+    "specsTitle": "Which laptop suits your work?",
+    "specsTable": "What you do | Processor | Memory | Storage\nSchool work, browsing, documents, video calls | Core i3 or Ryzen 3 and up | 8 GB | 256 GB SSD\nOffice and business, many tabs and spreadsheets | Core i5 or Ryzen 5 | 8 to 16 GB | 256 to 512 GB SSD\nProgramming and data work | Core i5 or i7, Ryzen 5 or 7 | 16 GB or more | 512 GB SSD\nVideo, design and gaming | Core i7 or Ryzen 7, plus suitable graphics | 16 to 32 GB | 512 GB SSD or more",
+    "budgetTitle": "Laptops by budget",
+    "brandsTitle": "Popular brands and types",
+    "checksTitle": "Before you pay: five checks",
+    "checksText": "1. Is it new, refurbished or used? | Ask the seller and get the answer in writing on your receipt.\n2. Do the specifications match? | On Windows, open Settings, then System, then About to see the processor and memory.\n3. Is the screen clean and even? | Look at plain white and plain black backgrounds for marks, lines or bright patches.\n4. Does everything work? | Try the keyboard, touchpad, ports, Wi-Fi, camera, speakers and charger.\n5. What does the warranty cover? | Ask how long it lasts, what is excluded and where to take the laptop if something fails.",
+    "guidesTitle": "Laptop buying guides",
+    "faqTitle": "Common questions",
+    "faqText": "Do I need an account to order a laptop? | No. Add a laptop to your cart and check out as a guest.\nHow can I pay? | With M-Pesa where it is enabled at checkout, or by offline payment arranged with us.\nHow do I choose the right laptop? | Start with what you will use it for, set a budget, then compare processor, memory and storage.\nWhere are you and how do I reach you? | We are in {location}. Call {phone}, email {email} or message us on WhatsApp.",
+    "contactText": "Questions about a laptop or an order? Reach us any of these ways.",
+    "privacyText": DEFAULT_PRIVACY,
+    "openTime": "08:00",
+    "closeTime": "18:00",
     "heroSlides": [
         {"image": "/static/images/laptop 1.jpg", "eyebrow": "New Arrivals", "title": "Shop Smart. Work Better.",
          "text": "Carefully selected laptops with real specs and honest pricing.", "cta": "Browse Laptops"},
@@ -67,7 +117,9 @@ DEFAULT_SITE: dict[str, Any] = {
     ],
 }
 URL_FIELDS = {"logoUrl", "tiktokUrl", "facebookUrl", "instagramUrl", "youtubeUrl"}
-LONG_FIELDS = {"aboutText": 3000, "termsText": 5000, "metaDescription": 300, "footerText": 400}
+LONG_FIELDS = {"aboutText": 3000, "termsText": 5000, "metaDescription": 300, "footerText": 400,
+               "introText": 3000, "specsTable": 3000, "checksText": 4000, "faqText": 6000,
+               "contactText": 600, "privacyText": 8000, "promoText": 300}
 
 _REPORTS: dict[str, deque] = defaultdict(deque)
 
@@ -247,6 +299,9 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
             return jsonify({"error": "The ad slot ID is a number."}), 400
         if not site["storeName"]:
             return jsonify({"error": "The store name is required."}), 400
+        for key in ("openTime", "closeTime"):
+            if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", site[key]):
+                return jsonify({"error": "Write opening and closing times like 08:00 and 18:00."}), 400
         site["whatsapp"] = re.sub(r"\D", "", site["whatsapp"])
         accent = str(payload.get("accentColor", "")).strip()
         if accent and not re.fullmatch(r"#[0-9A-Fa-f]{6}", accent):
