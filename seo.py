@@ -11,7 +11,7 @@ from typing import Any, Callable
 from flask import Blueprint, Response, abort, render_template, request
 from markupsafe import Markup, escape
 
-from admin_routes import get_site
+from admin_routes import DEFAULT_PRIVACY, get_site
 
 
 BUDGET_PAGES = (30000, 50000, 100000)
@@ -54,6 +54,23 @@ def rich_text(text: str) -> Markup:
     return Markup("".join(out))
 
 
+def fill(text: str, site: dict[str, Any]) -> str:
+    """Swap {store}, {location}, {phone} and {email} for the saved details."""
+    for tag, key in (("{store}", "storeName"), ("{location}", "location"), ("{phone}", "phone"), ("{email}", "email")):
+        text = text.replace(tag, site[key])
+    return text
+
+
+def rows(text: str, site: dict[str, Any]) -> list[list[str]]:
+    """One row per line, cells separated by |."""
+    return [[cell.strip() for cell in line.split("|")] for line in fill(text, site).splitlines() if line.strip()]
+
+
+def pairs(text: str, site: dict[str, Any]) -> list[tuple[str, str]]:
+    """'Question | Answer' lines."""
+    return [(row[0], " | ".join(row[1:])) for row in rows(text, site)]
+
+
 def asset_version() -> str:
     static = Path(__file__).resolve().parent / "static"
     return str(int(max((static / f).stat().st_mtime for f in ("css/storefront.css", "js/storefront.js"))))
@@ -69,7 +86,7 @@ def business_schema(site: dict[str, Any]) -> dict[str, Any]:
         "geo": {"@type": "GeoCoordinates", "latitude": -1.2921, "longitude": 36.8219},
         "openingHoursSpecification": {"@type": "OpeningHoursSpecification",
             "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
-            "opens": "08:00", "closes": "18:00"},
+            "opens": site["openTime"], "closes": site["closeTime"]},
         "sameAs": [site[k] for k in ("tiktokUrl", "facebookUrl", "instagramUrl", "youtubeUrl") if site[k]],
     }
 
@@ -93,14 +110,6 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
             guides = db.execute("SELECT * FROM guides WHERE published=1 ORDER BY id").fetchall()
         return site, products, brands, [c["name"] for c in cats], guides
 
-    def faqs(site: dict) -> list[tuple[str, str]]:
-        return [
-            ("Do I need an account to order a laptop?", "No. Add a laptop to your cart and check out as a guest."),
-            ("How can I pay?", "With M-Pesa where it is enabled at checkout, or by offline payment arranged with us."),
-            ("How do I choose the right laptop?", "Start with what you will use it for, set a budget, then compare processor, memory and storage."),
-            ("Where are you and how do I reach you?", f"We are in {site['location']}. Call {site['phone']}, email {site['email']} or message us on WhatsApp."),
-        ]
-
     def shell(status: int = 200, **page: Any):
         site, products, brands, categories, guides = data()
         page.setdefault("robots", "index,follow")
@@ -109,17 +118,21 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
         return render_template(
             "storefront.html", site=site, page=page, base_url=base_url(), brands=brands, guides=guides,
             categories=categories, slugify=slugify, version=asset_version(), budgets=BUDGET_PAGES,
-            faqs=faqs(site),
+            faqs=pairs(site["faqText"], site), checks=pairs(site["checksText"], site),
+            specs=rows(site["specsTable"], site), intro_html=rich_text(fill(site["introText"], site)),
             google_verification=os.environ.get("GOOGLE_SITE_VERIFICATION", "")), status
 
     @bp.get("/")
     def home():
         site, products, *_ = data()
-        questions = {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
-            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faqs(site)]}
-        return shell(title=f"Laptops for Sale in Kenya | Online Laptop Shop – {site['storeName']}",
+        schema = [business_schema(site)]
+        questions = pairs(site["faqText"], site)
+        if questions:
+            schema.append({"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+                {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in questions]})
+        return shell(title=fill(site["seoTitle"], site) or site["storeName"],
                      description=site["metaDescription"], path="/", heading="Laptops for sale in Kenya",
-                     intro=site["footerText"], products=products, schema=[business_schema(site), questions])
+                     intro=site["footerText"], products=products, schema=schema)
 
     @bp.get("/laptops")
     def all_laptops():
@@ -219,7 +232,7 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
     def contact():
         site = data()[0]
         body = Markup(
-            f"<p>Questions about a laptop or an order? Reach us any of these ways.</p><ul>"
+            f"{rich_text(fill(site['contactText'], site))}<ul>"
             f"<li>Phone: <a href='tel:{escape(re.sub(r'[^+0-9]', '', site['phone']))}'>{escape(site['phone'])}</a></li>"
             f"<li>WhatsApp: <a href='https://wa.me/{escape(site['whatsapp'])}'>Chat with us</a></li>"
             f"<li>Email: <a href='mailto:{escape(site['email'])}'>{escape(site['email'])}</a></li>"
@@ -230,36 +243,12 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
     @bp.get("/privacy")
     def privacy():
         site = data()[0]
+        text = fill(site["privacyText"] or DEFAULT_PRIVACY, site)
         ads = ("\n## Advertising\nWe show ads from Google AdSense. Google and its partners use cookies to serve "
                "ads based on your visits to this and other websites. You can turn off personalised ads at "
                "https://adssettings.google.com. See https://policies.google.com/technologies/partner-sites for how "
-               "Google uses data from sites that use its services.\n") if site["adsenseClient"] else ""
-        text = f"""This policy explains what {site['storeName']} collects when you use this website.
-
-## What we collect
-- Order details you give us: name, email, phone number and delivery address.
-- Messages you send through the problem report form, and any contact you add.
-- Questions you type to the AI assistant.
-- Visit records: pages viewed, searches, items added to the cart and WhatsApp button clicks, with dates and times.
-- About your device: its type, operating system, browser, screen size, language, a shortened network (IP) address, the site that referred you and a random identifier. Visit records are deleted after 90 days as the site is used.
-- If you place an order, we can connect your visit records to that order.
-- Technical errors that happen while you use the site.
-
-## How we use it
-- To process, deliver and support your order.
-- To fix problems and improve the store.
-
-## Who receives it
-- Payment providers, to process M-Pesa payments (your phone number and the amount).
-- Our AI provider (Cohere), which receives the questions you ask the assistant.
-- Our hosting and email providers, which run the website.
-We do not sell your personal details.
-
-## Cookies and browser storage
-Your cart, comparison list and visitor identifier are saved in your browser. A sign-in cookie is used by the store administrator.
-{ads}
-## Your rights
-Under Kenya's Data Protection Act, 2019, you may ask to see, correct or delete your personal data. Contact us at {site['email']} or {site['phone']}."""
+               "Google uses data from sites that use its services.\n") if site["adsenseClient"] and "adssettings.google.com" not in text else ""
+        text += ads
         return info("/privacy", "Privacy policy", rich_text(text), f"How {site['storeName']} handles your data.")
 
     @bp.get("/terms")
