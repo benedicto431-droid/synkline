@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{ title }} | {{ site.storeName }}</title>
+  {% if robots %}<meta name="robots" content="{{ robots }}" />{% endif %}
   <meta name="description" content="{{ description }}" />
   <link rel="canonical" href="{{ base_url }}{{ path }}" />
   <meta property="og:title" content="{{ title }}" />
@@ -33,8 +34,9 @@
   <footer class="ppk-footer"><div class="container"><div class="ppk-footer-grid">
     <div><h4>{{ site.storeName }}</h4><p>{{ site.footerText }}</p></div>
     <div><h4>Brands</h4>{% for b in brands[:6] %}<a href="/brand/{{ b.slug }}">{{ b.name }} laptops</a>{% endfor %}</div>
-    <div><h4>Help</h4><a href="/guides">Buying guides</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/privacy">Privacy policy</a>{% if site.termsText %}<a href="/terms">Delivery, warranty &amp; returns</a>{% endif %}</div>
+    <div><h4>Help</h4><a href="/guides">Buying guides</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/track">Track your order</a><a href="/privacy">Privacy policy</a>{% if site.termsText %}<a href="/terms">Delivery, warranty &amp; returns</a>{% endif %}</div>
   </div></div></footer>
 <script defer src="/static/js/track.js"></script>
+{% if script %}<script defer src="{{ script }}"></script>{% endif %}
 </body>
 </html>
