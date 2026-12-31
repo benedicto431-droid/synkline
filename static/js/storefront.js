@@ -338,6 +338,7 @@
       <div class="ppk-actions">
         <a class="ppk-action ppk-hide-sm" href="/guides">${icon("book")}<span>Guides</span></a>
         <a class="ppk-action ppk-hide-sm" href="${escapeHtml(waLink())}" target="_blank" rel="noopener">${icon("chat")}<span>Help</span></a>
+        <button class="ppk-action ppk-hide-sm" data-track="">${icon("truck")}<span>Track order</span></button>
         <button class="ppk-action" data-saved aria-label="Saved laptops">${icon("heart")}<span>Saved</span>${savedIds().length ? `<b class="ppk-badge">${savedIds().length}</b>` : ""}</button>
         <button class="ppk-action" id="open-cart-btn" aria-label="Open cart">${icon("cart")}<span>${count ? money(cartTotal()) : "Cart"}</span>${count > 0 ? `<b class="ppk-badge">${count}</b>` : ""}</button>
       </div>
@@ -377,7 +378,7 @@
         <b>Laptop types</b>${state.categories.map((c) => `<a href="/category/${slug(c)}">${escapeHtml(c)} laptops</a>`).join("")}
         <b>Brands</b>${state.brands.map((b) => `<a href="/brand/${escapeHtml(b.slug)}">${escapeHtml(b.name)}</a>`).join("")}
         <b>Help</b><a href="/guides">Buying guides</a><a href="/contact">Contact us</a></div></details>
-      <a href="#help-me-choose" data-finder>Help me choose</a><a href="/" data-nav="/" class="${!active ? "active" : ""}">All laptops</a>
+      <a href="#help-me-choose" data-finder>Help me choose</a><a href="#track-order" data-track="">Track order</a><a href="/" data-nav="/" class="${!active ? "active" : ""}">All laptops</a>
       ${state.brands
         .map((b) => {
           const items = ofBrand(b.name).slice(0, 5);
@@ -721,7 +722,7 @@
   }
 
   function renderOverlays() {
-    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">${icon("home")}<span>Home</span></a><button data-scroll="filterbar">${icon("filter")}<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">${icon("chat")}<span>WhatsApp</span></a><button id="open-cart-btn">${icon("cart")}<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}<button class="ppk-top" data-top aria-label="Back to top">↑</button>`;
+    return `<nav class="ppk-bottombar" aria-label="Quick actions"><a href="/" data-nav="/">${icon("home")}<span>Home</span></a><button data-scroll="filterbar">${icon("filter")}<span>Filter</span></button><a href="${escapeHtml(waLink())}" target="_blank" rel="noopener">${icon("chat")}<span>WhatsApp</span></a><button data-track="">${icon("truck")}<span>Track</span></button><button id="open-cart-btn">${icon("cart")}<span>Cart${cartCount() ? ` (${cartCount()})` : ""}</span></button></nav>${renderContactFab()}${renderWeonline()}${renderCartDrawer()}<button class="ppk-top" data-top aria-label="Back to top">↑</button>`;
   }
 
   // Videos uploaded in the admin. With a product id, only that product's videos.
@@ -745,7 +746,7 @@
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${
       filtered
         ? `<div class="ppk-listing-head"><p class="ppk-crumbs"><a href="/" data-nav="/">Home</a> / ${escapeHtml(name || "Budget")}</p><h1>${state.maxPrice ? `Laptops under ${money(state.maxPrice)} in Kenya` : `${escapeHtml(name)} laptops in Kenya`}</h1></div>`
-        : `${renderHeroCarousel()}${renderFeatures()}<div id="home-extras" ${isFiltering() ? "hidden" : ""}>${renderHomeRows()}</div>`
+        : `${renderHeroCarousel()}${renderFeatures()}<div class="ppk-trackstrip"><span><b>Already ordered?</b> Check where your laptop is with your order reference.</span><button type="button" class="ppk-btn ppk-btn-primary" data-track="">${icon("truck")} Track order</button></div><div id="home-extras" ${isFiltering() ? "hidden" : ""}>${renderHomeRows()}</div>`
     }${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}${filtered ? "" : `${renderPromos()}${renderVideos()}${renderAbout()}`}</main>`;
   }
 
@@ -839,7 +840,7 @@
             <span>${icon("truck")} ${rates().some((r) => r.fee) ? "Countrywide delivery" : "Free delivery"}</span>
             <span>${icon("shield")} ${p.warranty ? `Warranty: ${escapeHtml(p.warranty)}` : "Genuine warranty"}</span>
             <span>${icon("chat")} Chat support</span>
-            <span>${icon("card")} M-Pesa or offline</span>
+            <span>${icon("card")} M-Pesa${codOn() ? " or pay on delivery" : " or offline"}</span>
           </div>
           ${renderAssistant()}
         </div>
@@ -1009,6 +1010,8 @@
   // ============================================================
   // CHECKOUT
   // ============================================================
+  const codOn = () => site().codEnabled !== "no";
+
   function renderCheckout() {
     const items = state.cart
       .map((ci) => {
@@ -1042,9 +1045,10 @@
                   } /><span><strong>M-Pesa</strong><small>${
       mpesa ? "Pay now via STK push." : "Not configured by store."
     }</small></span></label>
+                  ${codOn() ? `<label class="ppk-payment-option"><input type="radio" name="paymentMethod" value="cod" ${mpesa ? "" : "checked"} /><span><strong>Payment on delivery</strong><small>${escapeHtml(site().codNote || "")}</small></span></label>` : ""}
                   <label class="ppk-payment-option"><input type="radio" name="paymentMethod" value="offline" ${
-                    mpesa ? "" : "checked"
-                  } /><span><strong>Offline payment</strong><small>Pay on delivery or via bank transfer.</small></span></label>
+                    mpesa || codOn() ? "" : "checked"
+                  } /><span><strong>Bank transfer or other</strong><small>We'll contact you with payment details.</small></span></label>
                 </div>
               </div>
             </div>
@@ -1133,7 +1137,7 @@
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">
       <section class="ppk-panel" style="margin:36px auto;max-width:680px;text-align:center">
         <h2>Thank you, ${escapeHtml(o.name)}!</h2>
-        <p class="ppk-panel-copy"><a href="/track?ref=${encodeURIComponent(o.reference)}">Track this order</a> · Order reference <strong>${escapeHtml(o.reference)}</strong></p>
+        <p class="ppk-panel-copy">Keep your order reference: <strong>${escapeHtml(o.reference)}</strong></p>
         <div class="ppk-notice ${
           paid ? "success" : pending ? "info" : ""
         }">${
@@ -1141,6 +1145,8 @@
         ? "Payment confirmed. Your receipt is ready to download."
         : pending
         ? "We're waiting for your M-Pesa payment. Approve the prompt on your phone, then tap Check payment status."
+        : o.paymentMethod === "cod"
+        ? `Your order is received. Pay ${money(o.total)} when your laptop is delivered.`
         : "Your order is received. Please complete payment to confirm delivery."
     }</div>
         ${
@@ -1156,7 +1162,7 @@
             : ""
         }
         ${receiptBlock}
-        <div style="margin-top:20px"><button class="ppk-btn" data-nav="/">Continue shopping</button></div>
+        <div class="ppk-success-actions"><button type="button" class="ppk-btn ppk-btn-primary" data-track="${escapeHtml(o.reference)}">${icon("truck")} Track my order</button><button class="ppk-btn" data-nav="/">Continue shopping</button></div>
       </section>
     </main>`;
   }
@@ -1719,7 +1725,10 @@
       state.paymentMessage =
         order.paymentMethod === "mpesa"
           ? "Order placed. Tap 'Pay with M-Pesa' to receive the STK prompt."
+          : order.paymentMethod === "cod"
+          ? "Order placed. Pay when your laptop is delivered."
           : "Order placed. We'll contact you for offline payment.";
+      try { localStorage.setItem(LAST_ORDER_KEY, order.reference); } catch {}
       clearCart();
       state.checkoutSubmitting = false;
       render();
