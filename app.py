@@ -49,10 +49,15 @@ MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 app = Flask(__name__, static_folder=str(STATIC_DIR), template_folder=str(TEMPLATE_DIR))
 
 
+import cloud_db
+
+
 def _load_secret_key() -> str:
     """SESSION_SECRET if set, otherwise a random key saved next to the database."""
     if os.environ.get("SESSION_SECRET"):
         return os.environ["SESSION_SECRET"]
+    if cloud_db.ENABLED:
+        return cloud_db.secret_key()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     key_file = DATA_DIR / "secret_key"
     if not key_file.exists():
@@ -168,6 +173,8 @@ DEFAULT_BRANDS = ["Samsung", "HP", "Dell", "Lenovo", "Apple", "Asus", "Acer", "M
 
 
 def get_db() -> sqlite3.Connection:
+    if cloud_db.ENABLED:
+        return cloud_db.Connection()  # type: ignore[return-value]
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DATABASE_PATH, timeout=10)
     connection.row_factory = sqlite3.Row
@@ -579,7 +586,10 @@ def admin_login() -> Any:
 @app.get("/api/admin/session")
 def get_admin_session() -> Any:
     authenticated = _signed_in()
-    return jsonify({"authenticated": authenticated, "username": ADMIN_USERNAME if authenticated else None})
+    # On Render without a disk or cloud database, files are erased at every redeploy.
+    temporary = bool(os.environ.get("RENDER")) and not cloud_db.ENABLED and not _CUSTOM_DATA_DIR
+    return jsonify({"authenticated": authenticated, "username": ADMIN_USERNAME if authenticated else None,
+                    "temporaryStorage": authenticated and temporary})
 
 
 @app.post("/api/admin/logout")
@@ -1744,15 +1754,31 @@ def admin_upload_image() -> Any:
     image.stream.seek(0)
     if not (head.startswith(b"\xff\xd8\xff") or head.startswith(b"\x89PNG") or head[8:12] == b"WEBP"):
         return jsonify({"error": "The selected file is not a supported image."}), 400
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    saved_name = f"{uuid.uuid4().hex}{extension}"
-    image.save(UPLOAD_DIR / saved_name)
+    if cloud_db.ENABLED:
+        saved_name = f"{uuid.uuid4().hex}.webp"
+        try:
+            data = cloud_db.shrink_image(image.stream)
+        except (OSError, ValueError):
+            return jsonify({"error": "That image could not be read."}), 400
+        cloud_db.save_file(saved_name, data)
+    else:
+        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+        saved_name = f"{uuid.uuid4().hex}{extension}"
+        image.save(UPLOAD_DIR / saved_name)
     return jsonify({"url": f"/uploads/{saved_name}"}), 201
 
 
 @app.get("/uploads/<path:filename>")
 def uploaded_image(filename: str) -> Any:
-    return send_from_directory(UPLOAD_DIR, filename)
+    name = secure_filename(filename)
+    if cloud_db.ENABLED and name == filename and not (UPLOAD_DIR / name).exists():
+        data = cloud_db.load_file(name)  # fetched once, then served from the local copy
+        if data:
+            UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+            temp = UPLOAD_DIR / f"{name}.{uuid.uuid4().hex}.part"
+            temp.write_bytes(data)
+            temp.replace(UPLOAD_DIR / name)
+    return send_from_directory(UPLOAD_DIR, filename, max_age=31536000)
 
 
 app.register_blueprint(create_visitor_blueprint(get_db, require_admin, _signed_in))
@@ -1801,7 +1827,8 @@ def speed_and_safety(response: Any) -> Any:
     return response
 
 
-initialize_database()
+with cloud_db.startup_lock():
+    initialize_database()
 
 
 if __name__ == "__main__":

@@ -23,8 +23,11 @@ from werkzeug.security import generate_password_hash
 
 from mailer import mail_configured, send_mail
 
+import cloud_db
+
 EAT = timezone(timedelta(hours=3))  # Kenya time, used to group sales and visits by day
 MAX_VIDEO_BYTES = 200 * 1024 * 1024
+CLOUD_VIDEO_BYTES = 20 * 1024 * 1024
 ORDER_STATUSES = ("received", "processing", "shipped", "delivered", "cancelled")
 DEFAULT_CATEGORIES = ["Everyday", "Creator", "2-in-1", "Performance"]
 
@@ -408,9 +411,15 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
                  or (extension == ".webm" and head[:4] == b"\x1a\x45\xdf\xa3"))
         if not valid:
             return jsonify({"error": "Upload an MP4 or WebM video."}), 400
-        upload_dir.mkdir(parents=True, exist_ok=True)
         saved = f"{uuid.uuid4().hex}{extension}"
-        video.save(upload_dir / saved)
+        if cloud_db.ENABLED:
+            data = video.stream.read(CLOUD_VIDEO_BYTES + 1)
+            if len(data) > CLOUD_VIDEO_BYTES:
+                return jsonify({"error": "Use a video under 20 MB. Longer videos can go on TikTok or YouTube."}), 400
+            cloud_db.save_file(saved, data)
+        else:
+            upload_dir.mkdir(parents=True, exist_ok=True)
+            video.save(upload_dir / saved)
         with get_db() as db:
             db.execute("INSERT INTO videos (title,description,url,product_id,published,created_at) "
                        "VALUES (?,?,?,?,1,?)",
@@ -444,6 +453,8 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
                 return jsonify({"error": "Video not found."}), 404
             db.execute("DELETE FROM videos WHERE id=?", (video_id,))
         (upload_dir / Path(row["url"]).name).unlink(missing_ok=True)
+        if cloud_db.ENABLED:
+            cloud_db.delete_file(Path(row["url"]).name)
         log_activity(get_db, f"Deleted video “{row['title']}”")
         return "", 204
 
