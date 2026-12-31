@@ -11,6 +11,7 @@ from typing import Any, Callable
 from flask import Blueprint, Response, abort, render_template, request
 from markupsafe import Markup, escape
 
+from extras import approved_reviews
 from admin_routes import DEFAULT_PRIVACY, get_site
 
 
@@ -171,6 +172,18 @@ def create_seo_blueprint(get_db: Callable, product_from_row: Callable) -> Bluepr
             "brand": {"@type": "Brand", "name": p["brand"]}, "category": p["category"],
             "offers": {"@type": "Offer", "url": base_url() + path, "priceCurrency": "KES", "price": p["price"],
                        "availability": "https://schema.org/" + ("InStock" if p["stock"] > 0 else "OutOfStock")}}
+        with get_db() as db:
+            reviews = approved_reviews(db, product_id)
+        if reviews:  # only real, approved reviews are told to Google
+            schema["aggregateRating"] = {"@type": "AggregateRating", "reviewCount": len(reviews),
+                                         "ratingValue": round(sum(r["rating"] for r in reviews) / len(reviews), 1)}
+            schema["review"] = [{"@type": "Review", "author": {"@type": "Person", "name": r["name"]},
+                                 "reviewBody": r["text"], "datePublished": r["date"],
+                                 "reviewRating": {"@type": "Rating", "ratingValue": r["rating"]}} for r in reviews[:5]]
+        condition = {"New": "NewCondition", "Refurbished": "RefurbishedCondition", "Ex-UK": "UsedCondition",
+                     "Used": "UsedCondition"}.get(p.get("condition", ""))
+        if condition:
+            schema["offers"]["itemCondition"] = "https://schema.org/" + condition
         return shell(title=f"{p['name']} Price in Kenya | {site['storeName']}",
                      description=f"{p['name']}: KES {p['price']:,.0f}. {p['description']}"[:160], path=path,
                      heading=p["name"], intro=p["description"], product=p,
