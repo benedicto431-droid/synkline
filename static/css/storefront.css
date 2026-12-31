@@ -369,3 +369,29 @@ body:has(.ppk-compare-tray) :is(.ppk-contact-fab,.ppk-weonline){bottom:76px}
 @media (max-width:640px){.ppk-prose table{display:block;overflow-x:auto;font-size:12.5px}.ppk-prose th,.ppk-prose td{padding:7px 8px;min-width:96px}}
 @media (max-width:640px){.ppk-features{display:grid;grid-template-columns:1fr 1fr;overflow:visible}.ppk-feature{flex:none;min-width:0;padding:10px;gap:8px}}
 @media (max-width:640px){.ppk-feature{flex-direction:column;align-items:flex-start}}
+
+/* Condition labels, delivery estimate, reviews, order tracking, help me choose */
+.ppk-card-cover{font-size:11.5px;color:var(--muted,#5d6673);font-weight:600}
+.ppk-cover,.ppk-delivery{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:12px 0;background:#fff}
+.ppk-cover p,.ppk-delivery p{margin:4px 0}
+.ppk-delivery select{margin-top:6px}
+.ppk-review{border-bottom:1px solid var(--line);padding:10px 0}.ppk-stars{color:#b7791f;letter-spacing:2px}
+.ppk-track{display:grid;gap:10px;max-width:440px;margin:12px 0}
+.ppk-track-card{border:1px solid var(--line);border-radius:14px;padding:16px;background:#fff;margin-top:16px}
+.ppk-track-item{border-top:1px solid var(--line);padding:10px 0}
+.ppk-steps{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;list-style:none;padding:0;margin:12px 0}
+.ppk-steps li{border-top:5px solid var(--line);padding-top:6px;font-size:12px;min-width:0;overflow-wrap:anywhere}
+.ppk-steps li.done{border-color:var(--ppk-accent,#0b7a55);font-weight:700}
+.ppk-finder{border:0;border-radius:18px;padding:22px;width:min(560px,calc(100vw - 24px));max-height:88vh;overflow:auto}
+.ppk-finder::backdrop{background:rgba(10,15,20,.55)}
+.ppk-finder h2{margin:6px 0 14px}
+.ppk-finder-close{position:absolute;top:10px;right:12px;border:0;background:none;font-size:26px;cursor:pointer}
+.ppk-finder-back{border:0;background:none;padding:0;cursor:pointer;font-weight:700}
+.ppk-finder-step{margin:8px 40px 0 0;font-size:12px;color:var(--muted,#5d6673)}
+.ppk-finder-options{display:grid;gap:8px}
+.ppk-finder-options button{text-align:left;padding:14px;border:1px solid var(--line);border-radius:12px;background:#fff;font:inherit;font-weight:600;cursor:pointer}
+.ppk-finder-options button:hover{border-color:var(--ppk-accent,#0b7a55)}
+.ppk-finder-pick{display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;border-top:1px solid var(--line);padding:12px 0}
+.ppk-finder-pick img{width:96px;height:80px;object-fit:contain}
+.ppk-finder-pick ul{list-style:none;padding:0;margin:6px 0 0;font-size:13px}.ppk-finder-pick li.weak{color:#8a5300}
+.ppk-finder-best{font-size:11px;font-weight:800;color:var(--ppk-accent,#0b7a55);text-transform:uppercase}
