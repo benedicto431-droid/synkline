@@ -116,6 +116,7 @@
     aiCompareLoading: false,
     aiCompareOutput: "",
     aiCompareError: "",
+    county: "",
     heroIndex: 0,
     heroTimer: null,
   };
@@ -376,7 +377,7 @@
         <b>Laptop types</b>${state.categories.map((c) => `<a href="/category/${slug(c)}">${escapeHtml(c)} laptops</a>`).join("")}
         <b>Brands</b>${state.brands.map((b) => `<a href="/brand/${escapeHtml(b.slug)}">${escapeHtml(b.name)}</a>`).join("")}
         <b>Help</b><a href="/guides">Buying guides</a><a href="/contact">Contact us</a></div></details>
-      <a href="/" data-nav="/" class="${!active ? "active" : ""}">All laptops</a>
+      <a href="#help-me-choose" data-finder>Help me choose</a><a href="/" data-nav="/" class="${!active ? "active" : ""}">All laptops</a>
       ${state.brands
         .map((b) => {
           const items = ofBrand(b.name).slice(0, 5);
@@ -410,8 +411,9 @@
   function renderPromos() {
     const { promoTitle = "", promoText = "", promoButton = "" } = site();
     if (!promoTitle && !promoText) return "";
+    const finder = `<button type="button" class="ppk-btn ppk-btn-primary" data-finder>Help me choose</button>`;
     const button = promoButton ? `<a class="ppk-btn ppk-btn-primary" href="${escapeHtml(askLink("Hi, please help me choose a laptop."))}" target="_blank" rel="noopener">${icon("chat")} ${escapeHtml(promoButton)}</a>` : "";
-    return `<div class="ppk-promos"><div class="ppk-promo"><div><strong>${escapeHtml(promoTitle)}</strong><small>${escapeHtml(promoText)}</small></div>${button}</div></div>`;
+    return `<div class="ppk-promos"><div class="ppk-promo"><div><strong>${escapeHtml(promoTitle)}</strong><small>${escapeHtml(promoText)}</small></div><div class="ppk-empty-actions">${finder}${button}</div></div></div>`;
   }
 
   function renderHomeRows() {
@@ -556,6 +558,7 @@
         <div class="ppk-card-specs">${specs.map((v) => `<span>${escapeHtml(v)}</span>`).join("")}</div>
         <span class="ppk-card-price">${money(p.price)}${offer ? ` <s>${money(p.oldPrice)}</s>` : ""}</span>
         <span class="ppk-card-stock ${sc}">${st}</span>
+        ${p.condition || p.warranty ? `<span class="ppk-card-cover">${escapeHtml([p.condition, p.warranty && `Warranty: ${p.warranty}`].filter(Boolean).join(" · "))}</span>` : ""}
         <div class="ppk-card-buttons">
           <button class="ppk-btn ppk-btn-primary" data-buy="${escapeHtml(p.id)}" ${p.stock <= 0 ? "disabled" : ""}>Buy now</button>
           <button class="ppk-btn" data-add="${escapeHtml(p.id)}" aria-label="Add ${escapeHtml(p.name)} to cart" ${p.stock <= 0 ? "disabled" : ""}>${icon("cart")}</button>
@@ -690,9 +693,7 @@
             : `<div class="ppk-drawer-empty">Your cart is empty.</div>`
         }</div>
         <div class="ppk-drawer-foot">
-          <div class="ppk-order-total"><span>Total</span><span>${money(
-            total
-          )}</span></div>
+          <div class="ppk-order-total"><span>Total</span><span>${money(total)}</span></div>
           <button class="ppk-btn ppk-btn-primary ppk-btn-block" id="drawer-checkout-btn" ${
             items.length ? "" : "disabled"
           }>Checkout</button>
@@ -708,7 +709,7 @@
     return `<footer class="ppk-footer"><div class="container"><div class="ppk-footer-grid">
       <div><h4>${escapeHtml(site().storeName)}</h4><p>${escapeHtml(site().footerText)}</p>${social}</div>
       <div><h4>Shop by brand</h4>${state.brands.slice(0, 6).map((b) => `<a href="/brand/${escapeHtml(b.slug)}" data-brand="${escapeHtml(b.slug)}">${escapeHtml(b.name)} laptops</a>`).join("")}</div>
-      <div><h4>Help</h4><a href="/guides">Buying guides</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/privacy">Privacy policy</a>${site().termsText ? `<a href="/terms">Delivery, warranty &amp; returns</a>` : ""}<a href="#" data-report>Report a problem</a></div>
+      <div><h4>Help</h4><a href="/guides">Buying guides</a><a href="/about">About us</a><a href="/contact">Contact</a><a href="/track">Track your order</a><a href="/privacy">Privacy policy</a>${site().termsText ? `<a href="/terms">Delivery, warranty &amp; returns</a>` : ""}<a href="#" data-report>Report a problem</a></div>
       <div><h4>Talk to us</h4><a href="${escapeHtml(telLink())}">📞 ${escapeHtml(site().phone)}</a><a href="mailto:${escapeHtml(site().email)}">✉️ ${escapeHtml(site().email)}</a><p style="margin-top:6px">${escapeHtml(site().location)}</p></div>
     </div><div class="ppk-footer-bottom">© ${new Date().getFullYear()} ${escapeHtml(site().storeName)}. All rights reserved. · <a href="/admin">Admin</a></div></div></footer>`;
   }
@@ -813,6 +814,7 @@
           <div class="ppk-stock-line"><span class="ppk-stock-dot ${sc}"></span>${st}</div>
           <div class="ppk-detail-price">${money(p.price)}</div>
           <p class="ppk-detail-description">${escapeHtml(p.description)}</p>
+          ${renderCover(p)}
           <div class="ppk-detail-actions">
             <div class="ppk-qty">
               <button id="qty-dec" aria-label="Decrease">−</button>
@@ -832,21 +834,57 @@
               p.id
             )}" ${isComparing(p.id) ? "checked" : ""} />Add to compare</label>
           </div>
+          ${renderDelivery()}
           <div class="ppk-service-points">
-            <span>${icon("truck")} Free delivery</span>
-            <span>${icon("shield")} Genuine warranty</span>
+            <span>${icon("truck")} ${rates().some((r) => r.fee) ? "Countrywide delivery" : "Free delivery"}</span>
+            <span>${icon("shield")} ${p.warranty ? `Warranty: ${escapeHtml(p.warranty)}` : "Genuine warranty"}</span>
             <span>${icon("chat")} Chat support</span>
             <span>${icon("card")} M-Pesa or offline</span>
           </div>
           ${renderAssistant()}
         </div>
       </div>
+      <section class="ppk-section" id="reviews" hidden></section>
       ${renderVideos(p.id)}
       <section class="ppk-section">
         <div class="ppk-section-head"><h2>Similar laptops</h2></div>
         <div id="similar-grid" class="ppk-similar-grid"></div>
       </section>
     </main>`;
+  }
+
+  function renderCover(p) {
+    if (!p.condition && !p.warranty && !p.conditionNote) return "";
+    return `<div class="ppk-cover">${p.condition ? `<p><b>Condition:</b> ${escapeHtml(p.condition)}</p>` : ""}${p.warranty ? `<p><b>Warranty:</b> ${escapeHtml(p.warranty)}</p>` : ""}${p.conditionNote ? `<p>${escapeHtml(p.conditionNote)}</p>` : ""}</div>`;
+  }
+
+  // "County | fee | time" lines from the admin.
+  const rates = () => String(site().deliveryRates || "").split("\n").map((line) => {
+    const [county = "", fee = "", time = ""] = line.split("|").map((c) => c.trim());
+    return { county, fee: Number(fee.replace(/[^\d]/g, "")) || 0, time };
+  }).filter((r) => r.county);
+  const rate = () => rates().find((r) => r.county === state.county);
+  const rateText = (r) => (r ? `${r.fee ? money(r.fee) : "Free"}${r.time ? ` · ${r.time}` : ""}` : "");
+  const countySelect = () => `<select class="ppk-field" data-county aria-label="Delivery county" name="county"><option value="">Choose your county</option>${rates().map((r) => `<option ${r.county === state.county ? "selected" : ""}>${escapeHtml(r.county)}</option>`).join("")}</select>`;
+
+  function renderDelivery() {
+    if (!rates().length) return "";
+    return `<div class="ppk-delivery"><b>Delivery cost and time</b>${countySelect()}<p data-rate>${escapeHtml(rateText(rate()))}</p></div>`;
+  }
+
+  async function loadReviews() {
+    const id = state.productId;
+    try {
+      const list = await api(`/api/products/${encodeURIComponent(id)}/reviews`);
+      const box = document.querySelector("#reviews");
+      if (!box || id !== state.productId) return;
+      const stars = (n) => `<span class="ppk-stars" role="img" aria-label="${n} out of 5">${"★".repeat(n)}${"☆".repeat(5 - n)}</span>`;
+      const average = list.length ? list.reduce((s, r) => s + r.rating, 0) / list.length : 0;
+      box.innerHTML = `<div class="ppk-section-head"><h2>Buyer reviews</h2></div>${list.length
+        ? `<p><b>${average.toFixed(1)} out of 5</b> from ${list.length} buyer${list.length === 1 ? "" : "s"}</p>${list.map((r) => `<div class="ppk-review">${stars(r.rating)} <b>${escapeHtml(r.name)}</b><p>${escapeHtml(r.text)}</p></div>`).join("")}`
+        : `<p>No reviews yet.</p>`}<p>Bought this laptop? <a href="/track">Review it from your order</a>.</p>`;
+      box.hidden = false;
+    } catch {}
   }
 
   function renderAssistant() {
@@ -926,6 +964,8 @@
                 p.stock > 0 ? `<td>${p.stock} in stock</td>` : `<td>Out of stock</td>`
               )
               .join("")}</tr>
+            <tr><th>Condition</th>${items.map((p) => `<td>${escapeHtml(p.condition || "Ask us")}</td>`).join("")}</tr>
+            <tr><th>Warranty</th>${items.map((p) => `<td>${escapeHtml(p.warranty || "Ask us")}</td>`).join("")}</tr>
             <tr><th>Category</th>${items
               .map((p) => `<td>${escapeHtml(p.category)}</td>`)
               .join("")}</tr>
@@ -993,6 +1033,7 @@
               <label class="ppk-label">Email<input class="ppk-field" name="email" type="email" required autocomplete="email" /></label>
               <label class="ppk-label">Phone (M-Pesa)<input class="ppk-field" name="phone" required autocomplete="tel" placeholder="07xx xxx xxx" /></label>
               <label class="ppk-label">Delivery address<input class="ppk-field" name="deliveryAddress" required autocomplete="street-address" /></label>
+              ${rates().length ? `<label class="ppk-label ppk-label-full">County${countySelect()}</label>` : ""}
               <div class="ppk-label ppk-label-full">
                 Payment method
                 <div class="ppk-payment-methods">
@@ -1051,9 +1092,8 @@
                 )}</div></div>`
             )
             .join("")}
-          <div class="ppk-order-total"><span>Total</span><span>${money(
-            total
-          )}</span></div>
+          ${rates().length ? `<div class="ppk-order-meta">Delivery: <span data-rate>${escapeHtml(rateText(rate()) || "choose your county")}</span></div>` : ""}
+          <div class="ppk-order-total"><span>Total</span><span data-total="${total}">${money(total + (rate()?.fee || 0))}</span></div>
         </section>
       </div>
     </main>`;
@@ -1093,7 +1133,7 @@
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">
       <section class="ppk-panel" style="margin:36px auto;max-width:680px;text-align:center">
         <h2>Thank you, ${escapeHtml(o.name)}!</h2>
-        <p class="ppk-panel-copy">Order reference <strong>${escapeHtml(o.reference)}</strong></p>
+        <p class="ppk-panel-copy"><a href="/track?ref=${encodeURIComponent(o.reference)}">Track this order</a> · Order reference <strong>${escapeHtml(o.reference)}</strong></p>
         <div class="ppk-notice ${
           paid ? "success" : pending ? "info" : ""
         }">${
@@ -1135,6 +1175,7 @@
     } else if (state.route.startsWith("/product/")) {
       app.innerHTML = renderDetail();
       if (state.selectedProduct) title = `${state.selectedProduct.name} Price in Kenya | ${site().storeName}`;
+      loadReviews();
       loadSimilarProducts();
       scrollAssistantToBottom();
     } else {
@@ -1285,6 +1326,13 @@
   }
 
   function handleChange(e) {
+    if (e.target.matches("[data-county]")) {
+      state.county = e.target.value;
+      document.querySelectorAll("[data-rate]").forEach((el) => (el.textContent = rateText(rate())));
+      const total = document.querySelector("[data-total]");
+      if (total) total.textContent = money(Number(total.dataset.total) + (rate()?.fee || 0));
+      return;
+    }
     if (e.target.id === "sort-select") {
       state.sort = e.target.value;
       applyFilters();
@@ -1658,6 +1706,7 @@
           phone: d.phone,
           deliveryAddress: d.deliveryAddress,
           paymentMethod: d.paymentMethod,
+          county: state.county,
           items: state.cart.map((i) => ({
             productId: i.productId,
             quantity: i.quantity,
