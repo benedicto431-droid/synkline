@@ -32,6 +32,7 @@ DEFAULT_PRIVACY = """This policy explains what {store} collects when you use thi
 
 ## What we collect
 - Order details you give us: name, email, phone number and delivery address.
+- Reviews you choose to post: the name you enter, your rating and your words.
 - Messages you send through the problem report form, and any contact you add.
 - Questions you type to the AI assistant.
 - Visit records: pages viewed, searches, items added to the cart and WhatsApp button clicks, with dates and times.
@@ -97,6 +98,7 @@ DEFAULT_SITE: dict[str, Any] = {
     "faqText": "Do I need an account to order a laptop? | No. Add a laptop to your cart and check out as a guest.\nHow can I pay? | With M-Pesa where it is enabled at checkout, or by offline payment arranged with us.\nHow do I choose the right laptop? | Start with what you will use it for, set a budget, then compare processor, memory and storage.\nWhere are you and how do I reach you? | We are in {location}. Call {phone}, email {email} or message us on WhatsApp.",
     "contactText": "Questions about a laptop or an order? Reach us any of these ways.",
     "privacyText": DEFAULT_PRIVACY,
+    "deliveryRates": "",
     "openTime": "08:00",
     "closeTime": "18:00",
     "heroSlides": [
@@ -119,7 +121,7 @@ DEFAULT_SITE: dict[str, Any] = {
 URL_FIELDS = {"logoUrl", "tiktokUrl", "facebookUrl", "instagramUrl", "youtubeUrl"}
 LONG_FIELDS = {"aboutText": 3000, "termsText": 5000, "metaDescription": 300, "footerText": 400,
                "introText": 3000, "specsTable": 3000, "checksText": 4000, "faqText": 6000,
-               "contactText": 600, "privacyText": 8000, "promoText": 300}
+               "contactText": 600, "deliveryRates": 4000, "privacyText": 8000, "promoText": 300}
 
 _REPORTS: dict[str, deque] = defaultdict(deque)
 
@@ -136,6 +138,18 @@ def get_site(db: sqlite3.Connection) -> dict[str, Any]:
     row = db.execute("SELECT value FROM store_settings WHERE key = 'site'").fetchone()
     saved = json.loads(row["value"]) if row else {}
     return {**DEFAULT_SITE, **saved}
+
+
+def delivery_rates(site: dict[str, Any]) -> list[dict[str, Any]]:
+    """'County | fee | time' lines from Admin > Website."""
+    rates = []
+    for line in site.get("deliveryRates", "").splitlines():
+        cells = [c.strip() for c in line.split("|")] + ["", ""]
+        fee = re.sub(r"[,\s]|KES|Ksh", "", cells[1], flags=re.I)
+        if cells[0]:
+            rates.append({"county": cells[0], "fee": int(fee) if fee.isdigit() else 0, "time": cells[2],
+                          "valid": fee == "" or fee.isdigit() or fee.lower() == "free"})
+    return rates
 
 
 def init_admin_tables(db: sqlite3.Connection) -> None:
@@ -302,6 +316,8 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
         for key in ("openTime", "closeTime"):
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", site[key]):
                 return jsonify({"error": "Write opening and closing times like 08:00 and 18:00."}), 400
+        if not all(r["valid"] for r in delivery_rates(site)):
+            return jsonify({"error": "Delivery fees must be numbers, like: Nairobi | 300 | Same day"}), 400
         site["whatsapp"] = re.sub(r"\D", "", site["whatsapp"])
         accent = str(payload.get("accentColor", "")).strip()
         if accent and not re.fullmatch(r"#[0-9A-Fa-f]{6}", accent):
