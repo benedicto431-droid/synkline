@@ -6,7 +6,7 @@
   const TABS = [
     ["dashboard", "📊 Dashboard"], ["orders", "🧾 Orders"], ["products", "📦 Products"],
     ["categories", "🗂️ Categories"], ["brands", "🏷️ Brands"], ["customers", "👥 Customers"],
-    ["analytics", "📈 Visitors"], ["videos", "🎬 Videos"], ["guides", "📚 Guides"], ["website", "🎨 Website"],
+    ["analytics", "📈 Visitors"], ["videos", "🎬 Videos"], ["reviews", "⭐ Reviews"], ["guides", "📚 Guides"], ["website", "🎨 Website"],
     ["problems", "⚠️ Problems"], ["settings", "⚙️ Settings"],
   ];
   const state = { tab: location.hash.slice(1) || "dashboard", days: 30, data: {}, q: "", badges: {} };
@@ -179,6 +179,12 @@
         <div class="tools"><button class="btn" data-act="toggle-video" data-id="${v.id}">${v.published ? "Hide" : "Publish"}</button><button class="btn danger" data-act="delete" data-url="/api/admin/videos/${v.id}" data-name="${esc(v.title)}">Delete</button></div></div>`).join("")}</div>` : `<div class="card empty">No videos yet. Uploaded videos appear on your home page.</div>`,
         `<button class="btn primary" data-act="new-video">+ Upload video</button>`];
     },
+    async reviews() {
+      const list = await api("/api/admin/reviews");
+      const rows = list.map((r) => `<tr><td>${esc(r.product || "Deleted product")}<div class="muted">${esc(r.order_ref)}</div></td><td><b>${esc(r.name)}</b> · ${r.rating}/5<div>${esc(r.text)}</div></td><td>${r.approved ? "Shown" : "Waiting"}</td>
+        <td><button class="btn" data-act="review" data-id="${r.id}" data-next="${r.approved ? "" : 1}">${r.approved ? "Hide" : "Publish"}</button> <button class="btn danger" data-act="delete" data-url="/api/admin/reviews/${r.id}" data-name="this review">Delete</button></td></tr>`);
+      return [table(["Laptop and order", "Review", "Status", ""], rows, "No reviews yet. Buyers can write one after you mark their order delivered."), ""];
+    },
     async website() {
       const s = await api("/api/admin/site");
       state.data.site = s;
@@ -195,6 +201,7 @@
         <div class="card"><h2>Home page headings and buttons</h2><p class="muted">Leave the help or “not sure” boxes empty to hide them.</p><div class="form">${input("seoTitle", "Home page title shown on Google", "full")}${input("categoryTitle", "Categories heading")}${input("productsTitle", "Laptop list heading")}${input("promoTitle", "“Not sure” box title")}${input("promoText", "“Not sure” box text")}${input("promoButton", "“Not sure” box button")}${input("helpTitle", "Help bubble title")}${input("helpText", "Help bubble text")}</div></div>
         <div class="card"><h2>Home page reading section</h2><p class="muted">You can type {store}, {location}, {phone} or {email} and the saved details appear. Leave a box empty to hide that part. In lists, put one item on each line and separate the parts with |</p><div class="form">${input("introTitle", "First heading", "full")}${area("introText", "First text")}${input("specsTitle", "Table heading", "full")}${area("specsTable", "Table: one row per line, first line is the header")}${input("checksTitle", "Checks heading", "full")}${area("checksText", "Checks: Title | Explanation")}${input("faqTitle", "Questions heading", "full")}${area("faqText", "Questions: Question | Answer")}${input("budgetTitle", "Budget links heading")}${input("brandsTitle", "Brand links heading")}${input("guidesTitle", "Guides heading")}</div></div>
         <div class="card"><h2>Contact page, privacy policy and opening hours</h2><p class="muted">Hours are Monday to Saturday and are told to Google.</p><div class="form">${area("contactText", "Contact page text")}${area("privacyText", "Privacy policy (## for headings, - for bullets)")}${input("openTime", "Opens (e.g. 08:00)")}${input("closeTime", "Closes (e.g. 18:00)")}</div></div>
+        <div class="card"><h2>Delivery by county</h2><p class="muted">One county per line: County | fee in KES (0 for free) | delivery time. Buyers must pick one at checkout and the fee is added to their total. Leave empty to turn this off.</p><div class="form">${area("deliveryRates", "Counties, fees and times")}</div><button type="button" class="btn" data-act="counties">Fill in all 47 counties</button></div>
         <div class="card"><h2>Delivery, warranty and returns</h2><p class="muted">Shown at /terms. Use “## ” for headings and “- ” for bullets. Buyers and Google trust stores that state this clearly.</p><div class="form">${area("termsText", "Your policy")}</div></div>
         <div class="card"><h2>Google AdSense</h2><p class="muted">Ads stay off until you add your publisher ID.</p><div class="form">${input("adsenseClient", "Publisher ID (ca-pub-…)")}${input("adsenseSlot", "Display ad unit slot ID")}</div></div>
         <div class="card"><h2>Home page slides</h2><p class="muted">Clear a slide's title and image to remove it.</p>${slides.map((h, i) => `<div class="form" data-row="heroSlides" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
@@ -266,6 +273,9 @@
       <label>Stock<input type="number" name="stock" min="0" step="1" value="${p.stock}" required></label>
       <label>Was price (optional, shows as an offer)<input type="number" name="oldPrice" min="0" value="${p.oldPrice || ""}"></label>
       <label>Badge<select name="badge">${["", "New", "Hot"].map((b) => `<option value="${b}" ${b === (p.badge || "") ? "selected" : ""}>${b || "None"}</option>`).join("")}</select></label>
+      <label>Condition<select name="condition">${["", "New", "Ex-UK", "Refurbished", "Used"].map((c) => `<option value="${c}" ${c === (p.condition || "") ? "selected" : ""}>${c || "Not shown"}</option>`).join("")}</select></label>
+      <label>Warranty<input name="warranty" value="${esc(p.warranty)}" maxlength="80" placeholder="e.g. 6 months shop warranty"></label>
+      <label class="full">Condition notes (optional)<input name="conditionNote" value="${esc(p.conditionNote)}" maxlength="300" placeholder="e.g. Light scratches on the lid, battery health 85%"></label>
       <label class="full">Description<textarea name="description" required maxlength="1200">${esc(p.description)}</textarea></label>
       <label class="full">Specifications, one per line, as “Name: value”<textarea name="specs" placeholder="Processor: Intel Core i5&#10;Memory: 16 GB">${esc(Object.entries(p.specs).map(([k, v]) => `${k}: ${v}`).join("\n"))}</textarea></label>
       <div class="full"><label>Photos (up to 12; the first is the cover)<input type="file" accept="image/jpeg,image/png,image/webp" multiple data-upload="product"></label><div class="thumbs" id="thumbs"></div></div>
@@ -289,7 +299,7 @@
 
   function viewOrder(reference) {
     const o = state.data.orders.find((x) => x.reference === reference);
-    modal(`Order ${esc(o.reference)}`, `<p><b>${esc(o.name)}</b><br>${esc(o.phone)} · ${esc(o.email)}<br>${esc(o.deliveryAddress)}</p><br>
+    modal(`Order ${esc(o.reference)}`, `<p><b>${esc(o.name)}</b><br>${esc(o.phone)} · ${esc(o.email)}<br>${esc(o.deliveryAddress)}${o.county ? `<br>${esc(o.county)} · delivery ${o.deliveryFee ? money(o.deliveryFee) : "free"}` : ""}</p><br>
       <table>${o.items.map((i) => `<tr><td>${esc(i.name || i.productId)}</td><td>× ${i.quantity}</td><td>${i.unitPrice !== undefined ? money(i.unitPrice * i.quantity) : ""}</td></tr>`).join("")}</table>
       <p><br><b>Total ${money(o.total)}</b> · M-Pesa receipt: ${esc(o.mpesaReceipt || "—")}</p><br><a class="btn" href="/api/orders/${encodeURIComponent(o.reference)}/receipt">⬇ Receipt PDF</a>`);
   }
@@ -312,6 +322,11 @@
     menu: () => $(".side").classList.toggle("open"),
     close: () => $("dialog").close(),
     csv: exportCsv,
+    counties: () => {
+      const box = $("[name=deliveryRates]");
+      if (box.value.trim()) return toast("Empty the box first, so nothing you typed is lost.", true);
+      box.value = "Mombasa,Kwale,Kilifi,Tana River,Lamu,Taita-Taveta,Garissa,Wajir,Mandera,Marsabit,Isiolo,Meru,Tharaka-Nithi,Embu,Kitui,Machakos,Makueni,Nyandarua,Nyeri,Kirinyaga,Murang'a,Kiambu,Turkana,West Pokot,Samburu,Trans Nzoia,Uasin Gishu,Elgeyo-Marakwet,Nandi,Baringo,Laikipia,Nakuru,Narok,Kajiado,Kericho,Bomet,Kakamega,Vihiga,Bungoma,Busia,Siaya,Kisumu,Homa Bay,Migori,Kisii,Nyamira,Nairobi".split(",").map((c) => `${c} | 0 | `).join("\n");
+    },
     journey: (el) => journey(el.dataset.id),
     "delete-order": (el) => deleteOrder(el.dataset.id),
     "confirm-delete-order": async (el) => {
@@ -331,6 +346,7 @@
     "toggle-video": async (el) => { const v = state.data.videos.find((x) => String(x.id) === el.dataset.id); await api(`/api/admin/videos/${v.id}`, "PATCH", { published: !v.published }); await show(); },
     delete: async (el) => { if (!confirm(`Delete “${el.dataset.name}”? This cannot be undone.`)) return; await api(el.dataset.url, "DELETE"); toast("Deleted."); await show(); },
     pay: async (el) => { if (!confirm(`Mark order ${el.dataset.id} as ${el.dataset.next}?`)) return; await api(`/api/admin/orders/${el.dataset.id}/payment`, "PUT", { paymentStatus: el.dataset.next }); await show(); },
+    review: async (el) => { await api(`/api/admin/reviews/${el.dataset.id}`, "PATCH", { approved: Boolean(el.dataset.next) }); await show(); },
     resolve: async (el) => { await api(`/api/admin/problems/${el.dataset.id}`, "PATCH", { resolved: Boolean(el.dataset.next) }); await show(); },
     "clear-resolved": async () => { await api("/api/admin/problems", "DELETE"); await show(); },
   };
