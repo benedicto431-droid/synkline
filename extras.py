@@ -11,7 +11,7 @@ from typing import Any, Callable
 from flask import Blueprint, jsonify, render_template, request
 from markupsafe import Markup
 
-from admin_routes import get_site, log_activity
+from admin_routes import delivery_rates, get_site, log_activity
 
 _TRIES: dict[str, deque] = defaultdict(deque)
 
@@ -44,13 +44,13 @@ def _digits(value: str) -> str:
 
 
 def _too_many() -> bool:
-    """Stops anyone guessing order references: 15 tries in 10 minutes per address."""
+    """Stops anyone guessing order references: 30 tries in 10 minutes per address."""
     address = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[-1].strip()
     tries, now = _TRIES[address], time.time()
     while tries and now - tries[0] > 600:
         tries.popleft()
     tries.append(now)
-    return len(tries) > 15
+    return len(tries) > 30
 
 
 def create_extras_blueprint(get_db: Callable, require_admin: Callable) -> Blueprint:
@@ -86,16 +86,35 @@ def create_extras_blueprint(get_db: Callable, require_admin: Callable) -> Bluepr
         if _too_many():
             return jsonify({"error": "Too many tries. Please wait 10 minutes."}), 429
         with get_db() as db:
-            order = find_order(db, request.get_json(silent=True) or {})
+            payload = request.get_json(silent=True) or {}
+            if payload.get("phone"):
+                order = find_order(db, payload)
+            else:
+                order = db.execute("SELECT * FROM orders WHERE reference=?",
+                                   (str(payload.get("reference", "")).strip().upper(),)).fetchone()
             if not order:
-                return jsonify({"error": "No order matches that reference and phone number."}), 404
+                return jsonify({"error": "No order matches those details. Check the reference and try again."}), 404
+            site = get_site(db)
+            saved = {}
+            for item in json.loads(order["items_json"]):
+                row = db.execute("SELECT images_json, warranty, price FROM products WHERE id=?",
+                                 (item["productId"],)).fetchone()
+                if row:
+                    saved[item["productId"]] = row
             done = {r["product_id"] for r in db.execute(
                 "SELECT product_id FROM reviews WHERE order_ref=?", (order["reference"],)).fetchall()}
         items = [{"productId": i["productId"], "name": i.get("name") or "Laptop", "quantity": i["quantity"],
-                  "reviewed": i["productId"] in done} for i in json.loads(order["items_json"])]
+                  "reviewed": i["productId"] in done,
+                  "unitPrice": i.get("unitPrice"),
+                  "image": next(iter(json.loads(saved[i["productId"]]["images_json"])), "") if i["productId"] in saved else "",
+                  "warranty": saved[i["productId"]]["warranty"] if i["productId"] in saved else ""} for i in json.loads(order["items_json"])]
         return jsonify({"reference": order["reference"], "status": order["status"],
                         "paymentStatus": order["payment_status"], "total": order["total"],
-                        "county": order["county"], "createdAt": order["created_at"], "items": items})
+                        "county": order["county"], "createdAt": order["created_at"], "items": items,
+                        "paymentMethod": order["payment_method"], "deliveryFee": order["delivery_fee"],
+                        "amountPaid": order["total"] if order["payment_status"] == "paid" else 0,
+                        "deliveryTime": next((r["time"] for r in delivery_rates(site) if r["county"] == order["county"]), ""),
+                        "whatsapp": site["whatsapp"]})
 
     @bp.post("/api/reviews")
     def add_review() -> Any:

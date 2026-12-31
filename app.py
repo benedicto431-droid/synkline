@@ -884,8 +884,12 @@ def create_guest_order() -> Any:
     items = payload.get("items")
     if not name or not phone or not address or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         return jsonify({"error": "Enter a name, valid email, phone number, and delivery address."}), 400
-    if payment_method not in {"mpesa", "offline"}:
-        return jsonify({"error": "Choose M-Pesa or offline payment."}), 400
+    if payment_method not in {"mpesa", "offline", "cod"}:
+        return jsonify({"error": "Choose how you want to pay."}), 400
+    if payment_method == "cod":
+        with get_db() as db:
+            if get_site(db)["codEnabled"] == "no":
+                return jsonify({"error": "Payment on delivery is not available. Choose another way to pay."}), 400
     if payment_method == "mpesa" and not (
         os.environ.get("TUMA_EMAIL", "").strip()
         and os.environ.get("TUMA_API_KEY", "").strip()
@@ -1331,7 +1335,7 @@ def _generate_receipt_pdf(order: dict[str, Any]) -> bytes:
         date_str = created
 
     paid_label = "PAID" if str(order["payment_status"]).lower() == "paid" else str(order["payment_status"]).upper()
-    method_label = "M-Pesa" if order["payment_method"] == "mpesa" else "Offline payment"
+    method_label = {"mpesa": "M-Pesa", "cod": "Payment on delivery"}.get(order["payment_method"], "Offline payment")
     receipt_no = order["mpesa_receipt"] or "—"
     verification = _receipt_verification_hash(order)
 
@@ -1724,18 +1728,18 @@ def admin_update_offline_payment(reference: str) -> Any:
         ).fetchone()
         if not order:
             return jsonify({"error": "Order not found."}), 404
-        if order["payment_method"] != "offline":
-            return jsonify({"error": "Only offline orders can be updated manually."}), 409
+        if order["payment_method"] not in ("offline", "cod"):
+            return jsonify({"error": "Only offline and pay-on-delivery orders can be updated manually."}), 409
         db.execute(
             """
             UPDATE orders
             SET payment_status = ?, payment_updated_at = ?
-            WHERE reference = ? AND payment_method = 'offline'
+            WHERE reference = ? AND payment_method IN ('offline', 'cod')
             """,
             (payment_status, datetime.now(timezone.utc).isoformat(), reference),
         )
     log_activity(get_db, f"Order {reference} payment marked {payment_status}")
-    return jsonify({"reference": reference, "paymentMethod": "offline", "paymentStatus": payment_status})
+    return jsonify({"reference": reference, "paymentMethod": order["payment_method"], "paymentStatus": payment_status})
 
 
 @app.post("/api/admin/images")
