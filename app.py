@@ -28,8 +28,9 @@ from werkzeug.utils import secure_filename
 from guides_seed import MORE_GUIDES, SEED_GUIDES
 from seo import create_seo_blueprint
 from visitors import create_visitor_blueprint, init_visitor_columns
+from extras import create_extras_blueprint, init_extras
 from admin_routes import (
-    create_admin_blueprint, device_name, get_site, init_admin_tables, log_activity, record_problem,
+    create_admin_blueprint, delivery_rates, device_name, get_site, init_admin_tables, log_activity, record_problem,
 )
 
 
@@ -286,6 +287,7 @@ def initialize_database() -> None:
                     (name, slug, idx),
                 )
         init_admin_tables(db)
+        init_extras(db)
         init_visitor_columns(db)
         if db.execute("SELECT 1 FROM store_settings WHERE key = 'design2'").fetchone() is None:
             # First run of the new design: swap the old default blue for the new green, and add guides.
@@ -319,6 +321,8 @@ def _product_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "featured": bool(row["featured"]),
         "oldPrice": row["old_price"],
         "badge": row["badge"],
+        **({"condition": row["item_condition"], "warranty": row["warranty"], "conditionNote": row["condition_note"]}
+           if "item_condition" in row.keys() else {}),
     }
 
 
@@ -354,6 +358,9 @@ def _insert_product(db: sqlite3.Connection, product: dict[str, Any]) -> None:
             product.get("badge", ""),
         ),
     )
+    if "condition" in product:
+        db.execute("UPDATE products SET item_condition=?, warranty=?, condition_note=? WHERE id=?",
+                   (product["condition"], product["warranty"], product["conditionNote"], product["id"]))
 
 
 def _get_product(product_id: str) -> dict[str, Any] | None:
@@ -473,6 +480,9 @@ def _validate_product_payload(payload: Any) -> tuple[dict[str, Any] | None, str 
     badge = str(payload.get("badge") or "")
     if badge not in ("", "New", "Hot"):
         return None, "Unknown badge."
+    condition = str(payload.get("condition") or "")
+    if condition not in ("", "New", "Ex-UK", "Refurbished", "Used"):
+        return None, "Unknown condition."
     if old_price and old_price <= price:
         return None, "The old price must be higher than the selling price, or left empty."
     if price < 0 or stock < 0:
@@ -507,6 +517,9 @@ def _validate_product_payload(payload: Any) -> tuple[dict[str, Any] | None, str 
         "featured": bool(payload["featured"]),
         "oldPrice": old_price,
         "badge": badge,
+        "condition": condition,
+        "warranty": str(payload.get("warranty") or "").strip()[:80],
+        "conditionNote": str(payload.get("conditionNote") or "").strip()[:300],
     }
     if not clean["name"] or not clean["brand"]:
         return None, "Product name and brand are required."
@@ -871,6 +884,18 @@ def create_guest_order() -> Any:
     if not isinstance(items, list) or not items:
         return jsonify({"error": "Your cart is empty."}), 400
 
+    county = str(payload.get("county", "")).strip()
+    delivery_fee = 0
+    with get_db() as db:
+        rates = delivery_rates(get_site(db))
+    if rates:
+        match = next((r for r in rates if r["county"].lower() == county.lower()), None)
+        if not match:
+            return jsonify({"error": "Choose the county we are delivering to."}), 400
+        county, delivery_fee = match["county"], match["fee"]
+    else:
+        county = ""
+
     order_items: list[dict[str, Any]] = []
     stock_updates: list[tuple[int, str]] = []
     total = 0.0
@@ -895,6 +920,7 @@ def create_guest_order() -> Any:
                                     "brand": product["brand"], "unitPrice": product["price"]})
                 stock_updates.append((quantity, product_id))
                 total += product["price"] * quantity
+            total += delivery_fee
             for quantity, product_id in stock_updates:
                 db.execute("UPDATE products SET stock = stock - ? WHERE id = ?", (quantity, product_id))
             db.execute(
@@ -918,6 +944,7 @@ def create_guest_order() -> Any:
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
+            db.execute("UPDATE orders SET county=?, delivery_fee=? WHERE id=?", (county, delivery_fee, order_id))
             db.commit()
         except sqlite3.Error:
             db.rollback()
@@ -935,6 +962,8 @@ def create_guest_order() -> Any:
                 "deliveryAddress": address,
                 "items": order_items,
                 "total": round(total, 2),
+                "county": county,
+                "deliveryFee": delivery_fee,
                 "status": "received",
                 "paymentStatus": "unpaid",
                 "paymentMethod": payment_method,
@@ -1307,6 +1336,9 @@ def _generate_receipt_pdf(order: dict[str, Any]) -> bytes:
         ["Email", order["email"]],
         ["Phone", order["phone"]],
     ]
+    if order["county"]:
+        fee = order["delivery_fee"]
+        details.append(["Delivery", f"{order['county']}: {f'KES {fee:,.0f}' if fee else 'Free'}"])
     table = Table(details, colWidths=[50 * mm, 100 * mm])
     table.setStyle(TableStyle([
         ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
@@ -1600,7 +1632,8 @@ def admin_update_product(product_id: str) -> Any:
         db.execute(
             """
             UPDATE products SET name=?, brand=?, category=?, price=?, description=?,
-              images_json=?, specs_json=?, stock=?, featured=?, old_price=?, badge=? WHERE id=?
+              images_json=?, specs_json=?, stock=?, featured=?, old_price=?, badge=?,
+              item_condition=?, warranty=?, condition_note=? WHERE id=?
             """,
             (
                 product["name"],
@@ -1614,6 +1647,9 @@ def admin_update_product(product_id: str) -> Any:
                 int(product["featured"]),
                 product["oldPrice"],
                 product["badge"],
+                product["condition"],
+                product["warranty"],
+                product["conditionNote"],
                 product_id,
             ),
         )
@@ -1648,6 +1684,8 @@ def admin_list_orders() -> Any:
                 "deliveryAddress": row["delivery_address"],
                 "items": json.loads(row["items_json"]),
                 "total": row["total"],
+                "county": row["county"],
+                "deliveryFee": row["delivery_fee"],
                 "status": row["status"],
                 "paymentStatus": row["payment_status"],
                 "paymentMethod": row["payment_method"],
@@ -1722,6 +1760,7 @@ app.register_blueprint(create_admin_blueprint(
     get_db, require_admin, UPLOAD_DIR, DATA_DIR, password_ok, password_fingerprint))
 
 
+app.register_blueprint(create_extras_blueprint(get_db, require_admin))
 app.register_blueprint(create_seo_blueprint(get_db, _product_from_row))
 
 
