@@ -128,7 +128,7 @@
     async dashboard() {
       const d = await api(`/api/admin/overview?days=${state.days}`);
       state.badges = { orders: d.newOrders, problems: d.openProblems };
-      return [`<div class="stats">${stat("Sales (paid)", money(d.sales.revenue))}${stat("Orders", d.sales.orders)}${stat("Awaiting payment", money(d.sales.awaiting))}${stat("Average paid order", money(d.sales.averageOrder))}${stat("Visitors", d.traffic.visitors)}${stat("Open problems", d.openProblems)}</div>
+      return [`${state.temporaryStorage ? `<div class="card"><p class="warn"><b>Your data is not saved permanently.</b> Do not add products yet: the next redeploy or restart erases them. Set up the free database first (see the README).</p></div>` : ""}<div class="stats">${stat("Sales (paid)", money(d.sales.revenue))}${stat("Orders", d.sales.orders)}${stat("Awaiting payment", money(d.sales.awaiting))}${stat("Average paid order", money(d.sales.averageOrder))}${stat("Visitors", d.traffic.visitors)}${stat("Open problems", d.openProblems)}</div>
         ${chart("Sales per day", d.labels, d.sales.byDay, money)}
         <div class="grid">${bars("Best sellers (units)", d.sales.topProducts.map((p) => ({ name: p.name, value: p.units })))}
         ${bars("Sales by payment method", d.sales.byMethod, money)}
@@ -443,6 +443,7 @@
   async function start() {
     const session = await api("/api/admin/session");
     if (!session.authenticated) return showLogin();
+    state.temporaryStorage = session.temporaryStorage;
     try {
       const d = await api("/api/admin/overview?days=1");
       state.badges = { orders: d.newOrders, problems: d.openProblems };
