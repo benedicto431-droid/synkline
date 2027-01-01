@@ -412,3 +412,4 @@ body:has(.ppk-compare-tray) :is(.ppk-contact-fab,.ppk-weonline){bottom:76px}
 .ppk-success-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:20px}
 @media (max-width:640px){.ppk-bottombar{grid-template-columns:repeat(5,1fr)}}
 .ppk-bottombar button{border:0;background:none;font-family:inherit;cursor:pointer}
+.ppk-statusbox{margin:16px 0}
