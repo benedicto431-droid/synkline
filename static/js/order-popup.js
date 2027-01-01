@@ -90,6 +90,7 @@
     if (value) look(value);
   }
 
+  window.ppkTrack = open;
   document.addEventListener("click", (e) => {
     const button = e.target.closest("[data-track]");
     if (button) { e.preventDefault(); open(button.dataset.track); }

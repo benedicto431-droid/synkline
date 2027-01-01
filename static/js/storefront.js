@@ -1012,6 +1012,21 @@
   // ============================================================
   const codOn = () => site().codEnabled !== "no";
 
+  function statusBox() {
+    let last = "";
+    try { last = localStorage.getItem(LAST_ORDER_KEY) || ""; } catch {}
+    return `<div class="ppk-trackstrip ppk-statusbox"><span><b>Already ordered?</b> ${last ? `Your last order: ${escapeHtml(last)}` : "Enter your order reference to see its status."}</span><button type="button" class="ppk-btn ppk-btn-primary" data-track="${escapeHtml(last)}">${icon("truck")} Confirm order status</button></div>`;
+  }
+
+  // Shows the status pop-up once per order: after ordering, or when M-Pesa payment is confirmed.
+  let statusShownFor = "";
+  function showOrderStatus() {
+    const o = state.orderResult;
+    if (!o || statusShownFor === o.reference) return;
+    statusShownFor = o.reference;
+    window.ppkTrack?.(o.reference);
+  }
+
   function renderCheckout() {
     const items = state.cart
       .map((ci) => {
@@ -1021,11 +1036,12 @@
       .filter(Boolean);
     const total = items.reduce((s, i) => s + i.product.price * i.quantity, 0);
     if (!items.length && !state.orderResult) {
-      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container"><div class="ppk-empty" style="margin:40px 0"><h3>Your cart is empty</h3><p>Add a laptop to continue to checkout.</p><button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px">Browse laptops</button></div></main>`;
+      return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container"><div class="ppk-empty" style="margin:40px 0"><h3>Your cart is empty</h3><p>Add a laptop to continue to checkout.</p><button class="ppk-btn ppk-btn-primary" data-nav="/" style="margin-top:14px">Browse laptops</button></div>${statusBox()}</main>`;
     }
     if (state.orderResult) return renderOrderSuccess();
     const mpesa = state.settings.mpesaEnabled;
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">
+      ${statusBox()}
       <div class="ppk-checkout-layout">
         <section class="ppk-panel">
           <h2>Guest checkout</h2>
@@ -1138,6 +1154,7 @@
       <section class="ppk-panel" style="margin:36px auto;max-width:680px;text-align:center">
         <h2>Thank you, ${escapeHtml(o.name)}!</h2>
         <p class="ppk-panel-copy">Keep your order reference: <strong>${escapeHtml(o.reference)}</strong></p>
+        <p style="margin:0 0 14px"><button type="button" class="ppk-btn ppk-btn-primary ppk-btn-block" data-track="${escapeHtml(o.reference)}">${icon("truck")} Confirm order status</button></p>
         <div class="ppk-notice ${
           paid ? "success" : pending ? "info" : ""
         }">${
@@ -1162,7 +1179,7 @@
             : ""
         }
         ${receiptBlock}
-        <div class="ppk-success-actions"><button type="button" class="ppk-btn ppk-btn-primary" data-track="${escapeHtml(o.reference)}">${icon("truck")} Track my order</button><button class="ppk-btn" data-nav="/">Continue shopping</button></div>
+        <div class="ppk-success-actions"><button class="ppk-btn" data-nav="/">Continue shopping</button></div>
       </section>
     </main>`;
   }
@@ -1732,6 +1749,7 @@
       clearCart();
       state.checkoutSubmitting = false;
       render();
+      if (order.paymentMethod !== "mpesa") showOrderStatus();
     } catch (err) {
       state.checkoutSubmitting = false;
       toast(err.message || "Could not place order.", "error");
@@ -1758,6 +1776,7 @@
       state.orderResult.paymentStatus = res.paymentStatus;
       render();
       if (res.paymentStatus !== "paid") pollPaymentStatus();
+      else loadReceiptData();
     } catch (err) {
       state.paymentStatus = "failed";
       state.paymentMessage = err.message || "Could not start M-Pesa payment.";
@@ -1816,6 +1835,7 @@
   }
   async function loadReceiptData() {
     if (!state.orderResult) return;
+    showOrderStatus();
     state.receiptLoading = true;
     render();
     try {
