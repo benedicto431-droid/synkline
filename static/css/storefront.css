@@ -244,7 +244,7 @@ body:has(.ppk-compare-tray){padding-bottom:62px}
 
 /* videos, faq, long text, ads */
 .ppk-videos{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
-.ppk-videos figure{background:#fff;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}.ppk-videos video{width:100%;aspect-ratio:16/9;background:#000}.ppk-videos figcaption{padding:12px 14px}.ppk-videos p{font-size:13px;color:var(--muted)}
+.ppk-videos figure{background:#fff;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}.ppk-videos video,.ppk-videos iframe{display:block;width:100%;aspect-ratio:16/9;background:#000;border:0}.ppk-videos figcaption{padding:12px 14px}.ppk-videos p{font-size:13px;color:var(--muted)}
 .ppk-faq{display:grid;gap:8px}
 .ppk-faq details{background:#fff;border:1px solid var(--line);border-radius:10px;padding:13px 16px}
 .ppk-faq summary{cursor:pointer;font-weight:700}.ppk-faq p{margin-top:8px;color:var(--ink-2)}
