@@ -239,6 +239,13 @@ def _range_days() -> int:
         return 30
 
 
+def youtube_embed(link: str) -> str:
+    """Turn any YouTube link into its player address; '' if it is not a YouTube link."""
+    match = re.match(r"^(?:https?://)?(?:www\.|m\.)?(?:youtu\.be/|youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|embed/|live/))"
+                     r"([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])", link.strip())
+    return f"https://www.youtube-nocookie.com/embed/{match.group(1)}" if match else ""
+
+
 def _video(row: sqlite3.Row) -> dict[str, Any]:
     return {"id": row["id"], "title": row["title"], "description": row["description"], "url": row["url"],
             "productId": row["product_id"], "published": bool(row["published"]), "createdAt": row["created_at"]}
@@ -404,8 +411,25 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
         request.max_content_length = MAX_VIDEO_BYTES  # larger limit for this route only
         video = request.files.get("video")
         title = request.form.get("title", "").strip()[:120]
-        if not title or not video or not video.filename:
-            return jsonify({"error": "Add a title and choose a video file."}), 400
+        link = request.form.get("link", "").strip()
+        has_file = bool(video and video.filename)
+        if not title or not (has_file or link):
+            return jsonify({"error": "Add a title, then choose a video file or paste a YouTube link."}), 400
+
+        def add(url: str) -> Any:
+            with get_db() as db:
+                db.execute("INSERT INTO videos (title,description,url,product_id,published,created_at) "
+                           "VALUES (?,?,?,?,1,?)",
+                           (title, request.form.get("description", "").strip()[:600], url,
+                            request.form.get("productId") or None, now_iso()))
+            log_activity(get_db, f"Added video “{title}”")
+            return jsonify({"ok": True}), 201
+
+        if not has_file:
+            embed = youtube_embed(link)
+            if not embed:
+                return jsonify({"error": "That is not a YouTube video link."}), 400
+            return add(embed)
         extension = Path(video.filename).suffix.lower()
         head = video.stream.read(12)
         video.stream.seek(0)
@@ -422,13 +446,7 @@ def create_admin_blueprint(get_db: Callable, require_admin: Callable, upload_dir
         else:
             upload_dir.mkdir(parents=True, exist_ok=True)
             video.save(upload_dir / saved)
-        with get_db() as db:
-            db.execute("INSERT INTO videos (title,description,url,product_id,published,created_at) "
-                       "VALUES (?,?,?,?,1,?)",
-                       (title, request.form.get("description", "").strip()[:600], f"/uploads/{saved}",
-                        request.form.get("productId") or None, now_iso()))
-        log_activity(get_db, f"Uploaded video “{title}”")
-        return jsonify({"ok": True}), 201
+        return add(f"/uploads/{saved}")
 
     @bp.patch("/api/admin/videos/<int:video_id>")
     @require_admin
