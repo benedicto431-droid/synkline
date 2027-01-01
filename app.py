@@ -235,6 +235,7 @@ def initialize_database() -> None:
             ("mpesa_receipt", "TEXT"),
             ("payment_updated_at", "TEXT"),
             ("payment_method", "TEXT NOT NULL DEFAULT 'mpesa'"),
+            ("tracking_phone", "TEXT NOT NULL DEFAULT ''"),
         ):
             if column not in order_columns:
                 db.execute(f"ALTER TABLE orders ADD COLUMN {column} {column_type}")
@@ -881,7 +882,10 @@ def create_guest_order() -> Any:
     phone = str(payload.get("phone", "")).strip()
     address = str(payload.get("deliveryAddress", "")).strip()
     payment_method = str(payload.get("paymentMethod", "mpesa")).strip().lower()
+    tracking_phone = str(payload.get("trackingPhone", "")).strip()[:20]
     items = payload.get("items")
+    if tracking_phone and len(re.sub(r"\D", "", tracking_phone)) < 9:
+        return jsonify({"error": "Check the tracking phone number, or leave it empty."}), 400
     if not name or not phone or not address or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         return jsonify({"error": "Enter a name, valid email, phone number, and delivery address."}), 400
     if payment_method not in {"mpesa", "offline", "cod"}:
@@ -958,7 +962,8 @@ def create_guest_order() -> Any:
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
-            db.execute("UPDATE orders SET county=?, delivery_fee=? WHERE id=?", (county, delivery_fee, order_id))
+            db.execute("UPDATE orders SET county=?, delivery_fee=?, tracking_phone=? WHERE id=?",
+                       (county, delivery_fee, tracking_phone, order_id))
             db.commit()
         except sqlite3.Error:
             db.rollback()
@@ -981,6 +986,7 @@ def create_guest_order() -> Any:
                 "status": "received",
                 "paymentStatus": "unpaid",
                 "paymentMethod": payment_method,
+                "trackingPhone": tracking_phone or phone,
             }
         ),
         201,
@@ -1695,6 +1701,7 @@ def admin_list_orders() -> Any:
                 "name": row["name"],
                 "email": row["email"],
                 "phone": row["phone"],
+                "trackingPhone": row["tracking_phone"],
                 "deliveryAddress": row["delivery_address"],
                 "items": json.loads(row["items_json"]),
                 "total": row["total"],

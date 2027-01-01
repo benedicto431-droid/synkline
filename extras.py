@@ -43,6 +43,10 @@ def _digits(value: str) -> str:
     return re.sub(r"\D", "", value)[-9:]
 
 
+def _phones(order) -> set:
+    return {_digits(order["phone"] or ""), _digits(order["tracking_phone"] or "")} - {""}
+
+
 def _too_many() -> bool:
     """Stops anyone guessing order references: 30 tries in 10 minutes per address."""
     address = request.headers.get("X-Forwarded-For", request.remote_addr or "").split(",")[-1].strip()
@@ -57,11 +61,19 @@ def create_extras_blueprint(get_db: Callable, require_admin: Callable) -> Bluepr
     bp = Blueprint("extras", __name__)
 
     def find_order(db, payload) -> Any:
-        """The order only if the reference and the phone number both match."""
+        """The order only if the reference and one of its phone numbers both match."""
         reference = str(payload.get("reference", "")).strip().upper()
         phone = _digits(str(payload.get("phone", "")))
         order = db.execute("SELECT * FROM orders WHERE reference=?", (reference,)).fetchone()
-        return order if order and len(phone) == 9 and _digits(order["phone"]) == phone else None
+        return order if order and len(phone) == 9 and phone in _phones(order) else None
+
+    def orders_for_phone(db, value: str) -> list:
+        """The newest five orders placed with, or set to be tracked by, this phone number."""
+        phone = _digits(value)
+        if len(phone) != 9:
+            return []
+        rows = db.execute("SELECT * FROM orders ORDER BY created_at DESC").fetchall()
+        return [r for r in rows if phone in _phones(r)][:5]
 
     @bp.get("/track")
     def track_page() -> Any:
@@ -81,40 +93,54 @@ def create_extras_blueprint(get_db: Callable, require_admin: Callable) -> Bluepr
                                base_url=request.url_root.rstrip("/"), version="2", robots="noindex",
                                script="/static/js/order-track.js?v=2")
 
-    @bp.post("/api/order-status")
-    def order_status() -> Any:
-        if _too_many():
-            return jsonify({"error": "Too many tries. Please wait 10 minutes."}), 429
-        with get_db() as db:
-            payload = request.get_json(silent=True) or {}
-            if payload.get("phone"):
-                order = find_order(db, payload)
-            else:
-                order = db.execute("SELECT * FROM orders WHERE reference=?",
-                                   (str(payload.get("reference", "")).strip().upper(),)).fetchone()
-            if not order:
-                return jsonify({"error": "No order matches those details. Check the reference and try again."}), 404
-            site = get_site(db)
-            saved = {}
-            for item in json.loads(order["items_json"]):
-                row = db.execute("SELECT images_json, warranty, price FROM products WHERE id=?",
-                                 (item["productId"],)).fetchone()
-                if row:
-                    saved[item["productId"]] = row
-            done = {r["product_id"] for r in db.execute(
-                "SELECT product_id FROM reviews WHERE order_ref=?", (order["reference"],)).fetchall()}
+    def describe(db, order, site) -> dict:
+        saved = {}
+        for item in json.loads(order["items_json"]):
+            row = db.execute("SELECT images_json, warranty, price FROM products WHERE id=?",
+                             (item["productId"],)).fetchone()
+            if row:
+                saved[item["productId"]] = row
+        done = {r["product_id"] for r in db.execute(
+            "SELECT product_id FROM reviews WHERE order_ref=?", (order["reference"],)).fetchall()}
         items = [{"productId": i["productId"], "name": i.get("name") or "Laptop", "quantity": i["quantity"],
                   "reviewed": i["productId"] in done,
                   "unitPrice": i.get("unitPrice"),
                   "image": next(iter(json.loads(saved[i["productId"]]["images_json"])), "") if i["productId"] in saved else "",
                   "warranty": saved[i["productId"]]["warranty"] if i["productId"] in saved else ""} for i in json.loads(order["items_json"])]
-        return jsonify({"reference": order["reference"], "status": order["status"],
-                        "paymentStatus": order["payment_status"], "total": order["total"],
-                        "county": order["county"], "createdAt": order["created_at"], "items": items,
-                        "paymentMethod": order["payment_method"], "deliveryFee": order["delivery_fee"],
-                        "amountPaid": order["total"] if order["payment_status"] == "paid" else 0,
-                        "deliveryTime": next((r["time"] for r in delivery_rates(site) if r["county"] == order["county"]), ""),
-                        "whatsapp": site["whatsapp"]})
+        return {"reference": order["reference"], "status": order["status"],
+                "paymentStatus": order["payment_status"], "total": order["total"],
+                "county": order["county"], "createdAt": order["created_at"], "items": items,
+                "paymentMethod": order["payment_method"], "deliveryFee": order["delivery_fee"],
+                "amountPaid": order["total"] if order["payment_status"] == "paid" else 0,
+                "deliveryTime": next((r["time"] for r in delivery_rates(site) if r["county"] == order["county"]), ""),
+                "whatsapp": site["whatsapp"]}
+
+    @bp.post("/api/order-status")
+    def order_status() -> Any:
+        if _too_many():
+            return jsonify({"error": "Too many tries. Please wait 10 minutes."}), 429
+        payload = request.get_json(silent=True) or {}
+        reference = str(payload.get("reference", "")).strip().upper()
+        with get_db() as db:
+            site = get_site(db)
+            if not reference:
+                found = orders_for_phone(db, str(payload.get("phone", "")))
+                if not found:
+                    return jsonify({"error": "No order matches that phone number. Check it, or use your order reference."}), 404
+                orders = [describe(db, order, site) for order in found]
+                for order in orders:
+                    # A phone number is easy to know, so keep the full reference (and so the receipt,
+                    # which has the customer's name and address) out of phone searches.
+                    order["reference"] = f"SK-••••{order['reference'][-4:]}"
+                    order["masked"] = True
+                return jsonify({"orders": orders})
+            if payload.get("phone"):
+                order = find_order(db, payload)
+            else:
+                order = db.execute("SELECT * FROM orders WHERE reference=?", (reference,)).fetchone()
+            if not order:
+                return jsonify({"error": "No order matches those details. Check the reference and try again."}), 404
+            return jsonify(describe(db, order, site))
 
     @bp.post("/api/reviews")
     def add_review() -> Any:
