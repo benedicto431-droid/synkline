@@ -160,7 +160,7 @@
     },
     async products() {
       const [products, categories, brands] = await Promise.all(["products", "categories", "brands"].map((n) => api(`/api/admin/${n}`)));
-      Object.assign(state.data, { products, categories, brands });
+      Object.assign(state.data, { products, categories, brands, productVideos: await api("/api/admin/videos") });
       const rows = products.filter(matches).map((p) => `<tr><td><img src="${esc(p.images[0] || "")}" alt="">${esc(p.name)} ${p.featured ? "⭐" : ""}</td>
         <td>${esc(p.brand)}</td><td>${esc(p.category)}</td><td>${money(p.price)}</td><td>${p.stock <= 3 ? `<span class="tag failed">${p.stock}</span>` : p.stock}</td>
         <td><button class="btn" data-act="edit-product" data-id="${esc(p.id)}">Edit</button> <button class="btn danger" data-act="delete" data-url="/api/admin/products/${esc(p.id)}" data-name="${esc(p.name)}">Delete</button></td></tr>`);
@@ -175,9 +175,9 @@
     async videos() {
       const [videos, products] = await Promise.all([api("/api/admin/videos"), api("/api/admin/products")]);
       Object.assign(state.data, { videos, products });
-      return [videos.length ? `<div class="grid">${videos.map((v) => `<div class="card"><video src="${esc(v.url)}" controls preload="metadata"></video><h2 style="margin-top:10px">${esc(v.title)}</h2><p class="muted">${esc(v.description)}</p><p>${v.published ? tag("paid").replace(">paid<", ">live<") : `<span class="tag">hidden</span>`}</p>
-        <div class="tools"><button class="btn" data-act="toggle-video" data-id="${v.id}">${v.published ? "Hide" : "Publish"}</button><button class="btn danger" data-act="delete" data-url="/api/admin/videos/${v.id}" data-name="${esc(v.title)}">Delete</button></div></div>`).join("")}</div>` : `<div class="card empty">No videos yet. Uploaded videos appear on your home page.</div>`,
-        `<button class="btn primary" data-act="new-video">+ Upload video</button>`];
+      return [videos.length ? `<div class="grid">${videos.map((v) => `<div class="card">${player(v.url)}<h2 style="margin-top:10px">${esc(v.title)}</h2><p class="muted">${esc(v.description)}</p><p>${v.published ? tag("paid").replace(">paid<", ">live<") : `<span class="tag">hidden</span>`}</p>
+        <div class="tools"><button class="btn" data-act="toggle-video" data-id="${v.id}">${v.published ? "Hide" : "Publish"}</button><button class="btn danger" data-act="delete" data-url="/api/admin/videos/${v.id}" data-name="${esc(v.title)}">Delete</button></div></div>`).join("")}</div>` : `<div class="card empty">No videos yet. Videos you add appear on your home page.</div>`,
+        `<button class="btn primary" data-act="new-video">+ Add video</button>`];
     },
     async reviews() {
       const list = await api("/api/admin/reviews");
@@ -258,6 +258,12 @@
     d.innerHTML = `<div class="head"><h2>${title}</h2><button class="btn" data-act="close">✕</button></div><p class="note"></p>${form ? `<form data-form="${form}" data-id="${esc(id)}">${inner}<br><button class="btn primary">Save</button></form>` : inner}`;
     d.showModal();
   }
+  // A video is either an uploaded file or a YouTube player address.
+  const player = (url) => url.startsWith("https://www.youtube")
+    ? `<iframe src="${esc(url)}" title="Video" allowfullscreen style="width:100%;aspect-ratio:16/9;border:0"></iframe>`
+    : `<video src="${esc(url)}" controls preload="metadata" style="width:100%"></video>`;
+  const videoInputs = `<label class="full">Video file (MP4 or WebM, a short clip under 20 MB)<input type="file" name="video" accept="video/mp4,video/webm"></label>
+      <label class="full">Or paste a YouTube link (best for long videos)<input type="url" name="link" placeholder="https://youtu.be/..."></label>`;
   const thumbs = () => $("#thumbs").innerHTML = state.images.map((u, i) => `<figure><img src="${esc(u)}" alt=""><button type="button" data-act="remove-image" data-id="${i}" aria-label="Remove image">×</button></figure>`).join("");
 
   function editProduct(id) {
@@ -280,6 +286,8 @@
       <label class="full">Description<textarea name="description" required maxlength="1200">${esc(p.description)}</textarea></label>
       <label class="full">Specifications, one per line, as “Name: value”<textarea name="specs" placeholder="Processor: Intel Core i5&#10;Memory: 16 GB">${esc(Object.entries(p.specs).map(([k, v]) => `${k}: ${v}`).join("\n"))}</textarea></label>
       <div class="full"><label>Photos (up to 12; the first is the cover)<input type="file" accept="image/jpeg,image/png,image/webp" multiple data-upload="product"></label><div class="thumbs" id="thumbs"></div></div>
+      <div class="full"><b>Video of this laptop (optional)</b>${(state.data.productVideos || []).filter((v) => id && v.productId === id).length ? `<p class="muted">This laptop already has a video. Remove or hide it under Videos.</p>` : ""}</div>
+      ${videoInputs}
       <label class="full"><input type="checkbox" name="featured" ${p.featured ? "checked" : ""}> Feature this product</label></div>`, "product", id || "");
     thumbs();
   }
@@ -341,9 +349,9 @@
     "edit-guide": (el) => editGuide(el.dataset.id),
     forgot: () => showForgot(),
     "remove-image": (el) => { state.images.splice(Number(el.dataset.id), 1); thumbs(); },
-    "new-video": () => modal("Upload video", `<div class="form"><label class="full">Title<input name="title" required></label><label class="full">Description<textarea name="description"></textarea></label>
+    "new-video": () => modal("Add video", `<div class="form"><label class="full">Title<input name="title" required></label><label class="full">Description<textarea name="description"></textarea></label>
       <label class="full">Also show on this product's page<select name="productId"><option value="">None</option>${state.data.products.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("")}</select></label>
-      <label class="full">Video file (MP4 or WebM, up to 200 MB)<input type="file" name="video" accept="video/mp4,video/webm" required></label></div>`, "video"),
+      ${videoInputs}</div>`, "video"),
     "toggle-video": async (el) => { const v = state.data.videos.find((x) => String(x.id) === el.dataset.id); await api(`/api/admin/videos/${v.id}`, "PATCH", { published: !v.published }); await show(); },
     delete: async (el) => { if (!confirm(`Delete “${el.dataset.name}”? This cannot be undone.`)) return; await api(el.dataset.url, "DELETE"); toast("Deleted."); await show(); },
     pay: async (el) => { if (!confirm(`Mark order ${el.dataset.id} as ${el.dataset.next}?`)) return; await api(`/api/admin/orders/${el.dataset.id}/payment`, "PUT", { paymentStatus: el.dataset.next }); await show(); },
@@ -422,9 +430,20 @@
         const specs = {};
         data.specs.split("\n").forEach((line) => { const i = line.indexOf(":"); if (i > 0) specs[line.slice(0, i).trim()] = line.slice(i + 1).trim(); });
         const id = form.dataset.id;
-        await api(`/api/admin/products${id ? "/" + encodeURIComponent(id) : ""}`, id ? "PATCH" : "POST",
-          { ...data, specs, images: state.images, featured: Boolean(data.featured) });
-        toast("Product saved."); await show();
+        const { video, link, ...fields } = data;
+        const saved = await api(`/api/admin/products${id ? "/" + encodeURIComponent(id) : ""}`, id ? "PATCH" : "POST",
+          { ...fields, specs, images: state.images, featured: Boolean(data.featured) });
+        let videoError = "";
+        if (video?.size || link) {
+          button.textContent = "Adding video… please wait";
+          const body = new FormData();
+          body.set("title", data.name.slice(0, 120));
+          body.set("productId", saved?.id || id);
+          if (video?.size) body.set("video", video); else body.set("link", link);
+          try { await api("/api/admin/videos", "POST", body); } catch (err) { videoError = err.message; }
+        }
+        await show();
+        if (videoError) toast(`Product saved, but the video was not added: ${videoError}`, true); else toast("Product saved.");
       }
       if (kind.startsWith("term:")) {
         const id = form.dataset.id;

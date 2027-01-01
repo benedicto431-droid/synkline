@@ -730,7 +730,9 @@
     const list = state.videos.filter((v) => !productId || v.productId === productId);
     if (!list.length) return "";
     return `<section class="ppk-section"><div class="ppk-section-head"><h2>Videos</h2></div><div class="ppk-videos">${list
-      .map((v) => `<figure><video src="${escapeHtml(v.url)}" controls preload="metadata" playsinline></video><figcaption><strong>${escapeHtml(v.title)}</strong><p>${escapeHtml(v.description)}</p></figcaption></figure>`)
+      .map((v) => `<figure>${v.url.startsWith("https://www.youtube")
+        ? `<iframe src="${escapeHtml(v.url)}" title="${escapeHtml(v.title)}" loading="lazy" allow="encrypted-media; picture-in-picture" allowfullscreen></iframe>`
+        : `<video src="${escapeHtml(v.url)}" controls preload="metadata" playsinline></video>`}<figcaption><strong>${escapeHtml(v.title)}</strong><p>${escapeHtml(v.description)}</p></figcaption></figure>`)
       .join("")}</div></section>`;
   }
 
