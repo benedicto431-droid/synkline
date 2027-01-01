@@ -308,7 +308,7 @@
 
   function viewOrder(reference) {
     const o = state.data.orders.find((x) => x.reference === reference);
-    modal(`Order ${esc(o.reference)}`, `<p><b>${esc(o.name)}</b><br>${esc(o.phone)} · ${esc(o.email)}<br>${esc(o.deliveryAddress)}${o.county ? `<br>${esc(o.county)} · delivery ${o.deliveryFee ? money(o.deliveryFee) : "free"}` : ""}</p><br>
+    modal(`Order ${esc(o.reference)}`, `<p><b>${esc(o.name)}</b><br>${esc(o.phone)} · ${esc(o.email)}${o.trackingPhone ? `<br>Tracking number: ${esc(o.trackingPhone)}` : ""}<br>${esc(o.deliveryAddress)}${o.county ? `<br>${esc(o.county)} · delivery ${o.deliveryFee ? money(o.deliveryFee) : "free"}` : ""}</p><br>
       <table>${o.items.map((i) => `<tr><td>${esc(i.name || i.productId)}</td><td>× ${i.quantity}</td><td>${i.unitPrice !== undefined ? money(i.unitPrice * i.quantity) : ""}</td></tr>`).join("")}</table>
       <p><br><b>Total ${money(o.total)}</b> · M-Pesa receipt: ${esc(o.mpesaReceipt || "—")}</p><br><a class="btn" href="/api/orders/${encodeURIComponent(o.reference)}/receipt">⬇ Receipt PDF</a>`);
   }

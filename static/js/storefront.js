@@ -748,7 +748,7 @@
     return `${renderTopbar()}${renderHeader()}${renderNav()}<main class="container">${
       filtered
         ? `<div class="ppk-listing-head"><p class="ppk-crumbs"><a href="/" data-nav="/">Home</a> / ${escapeHtml(name || "Budget")}</p><h1>${state.maxPrice ? `Laptops under ${money(state.maxPrice)} in Kenya` : `${escapeHtml(name)} laptops in Kenya`}</h1></div>`
-        : `${renderHeroCarousel()}${renderFeatures()}<div class="ppk-trackstrip"><span><b>Already ordered?</b> Check where your laptop is with your order reference.</span><button type="button" class="ppk-btn ppk-btn-primary" data-track="">${icon("truck")} Track order</button></div><div id="home-extras" ${isFiltering() ? "hidden" : ""}>${renderHomeRows()}</div>`
+        : `${renderHeroCarousel()}${renderFeatures()}<div class="ppk-trackstrip"><span><b>Already ordered?</b> Check where your laptop is with your order reference or phone number.</span><button type="button" class="ppk-btn ppk-btn-primary" data-track="">${icon("truck")} Track order</button></div><div id="home-extras" ${isFiltering() ? "hidden" : ""}>${renderHomeRows()}</div>`
     }${renderFilterbar()}${renderProductGrid(state.filteredProducts, state.gridTitle)}${filtered ? "" : `${renderPromos()}${renderVideos()}${renderAbout()}`}</main>`;
   }
 
@@ -1017,7 +1017,7 @@
   function statusBox() {
     let last = "";
     try { last = localStorage.getItem(LAST_ORDER_KEY) || ""; } catch {}
-    return `<div class="ppk-trackstrip ppk-statusbox"><span><b>Already ordered?</b> ${last ? `Your last order: ${escapeHtml(last)}` : "Enter your order reference to see its status."}</span><button type="button" class="ppk-btn ppk-btn-primary" data-track="${escapeHtml(last)}">${icon("truck")} Confirm order status</button></div>`;
+    return `<div class="ppk-trackstrip ppk-statusbox"><span><b>Already ordered?</b> ${last ? `Your last order: ${escapeHtml(last)}` : "Use your order reference or phone number to see its status."}</span><button type="button" class="ppk-btn ppk-btn-primary" data-track="${escapeHtml(last)}">${icon("truck")} Confirm order status</button></div>`;
   }
 
   // Shows the status pop-up once per order: after ordering, or when M-Pesa payment is confirmed.
@@ -1054,6 +1054,7 @@
               <label class="ppk-label">Email<input class="ppk-field" name="email" type="email" required autocomplete="email" /></label>
               <label class="ppk-label">Phone (M-Pesa)<input class="ppk-field" name="phone" required autocomplete="tel" placeholder="07xx xxx xxx" /></label>
               <label class="ppk-label">Delivery address<input class="ppk-field" name="deliveryAddress" required autocomplete="street-address" /></label>
+              <label class="ppk-label ppk-label-full">Phone number to track this order (optional)<input class="ppk-field" name="trackingPhone" inputmode="tel" placeholder="Leave empty to use the phone number above" /></label>
               ${rates().length ? `<label class="ppk-label ppk-label-full">County${countySelect()}</label>` : ""}
               <div class="ppk-label ppk-label-full">
                 Payment method
@@ -1156,6 +1157,7 @@
       <section class="ppk-panel" style="margin:36px auto;max-width:680px;text-align:center">
         <h2>Thank you, ${escapeHtml(o.name)}!</h2>
         <p class="ppk-panel-copy">Keep your order reference: <strong>${escapeHtml(o.reference)}</strong></p>
+        <p class="ppk-panel-copy">You can also track it with ${escapeHtml(o.trackingPhone || "your phone number")}.</p>
         <p style="margin:0 0 14px"><button type="button" class="ppk-btn ppk-btn-primary ppk-btn-block" data-track="${escapeHtml(o.reference)}">${icon("truck")} Confirm order status</button></p>
         <div class="ppk-notice ${
           paid ? "success" : pending ? "info" : ""
@@ -1729,6 +1731,7 @@
           name: d.name,
           email: d.email,
           phone: d.phone,
+          trackingPhone: d.trackingPhone,
           deliveryAddress: d.deliveryAddress,
           paymentMethod: d.paymentMethod,
           county: state.county,
