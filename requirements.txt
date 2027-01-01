@@ -4,4 +4,3 @@ gunicorn
 reportlab
 qrcode[pil]
 psycopg[binary]>=3.2
-
